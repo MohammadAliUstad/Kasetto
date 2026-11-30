@@ -14,8 +14,8 @@ import kotlinx.coroutines.withContext
  */
 object RomLibrary {
 
-    /** NES file types the fceumm core loads. */
-    val SUPPORTED_EXTENSIONS = setOf("nes", "fds", "unf", "unif")
+    /** Every file type some core can load. */
+    val SUPPORTED_EXTENSIONS = GameSystem.ALL_EXTENSIONS
 
     fun romsDir(context: Context): File = File(context.filesDir, "roms").apply { mkdirs() }
 
@@ -42,7 +42,7 @@ object RomLibrary {
     suspend fun import(context: Context, uri: Uri): ImportResult =
         withContext(Dispatchers.IO) {
             runCatching {
-                    val name = displayName(context, uri) ?: uri.lastPathSegment ?: "game.nes"
+                    val name = displayName(context, uri) ?: uri.lastPathSegment ?: "game"
                     val extension = name.substringAfterLast('.', "").lowercase()
                     if (extension !in SUPPORTED_EXTENSIONS) {
                         return@runCatching ImportResult.Unsupported(name)

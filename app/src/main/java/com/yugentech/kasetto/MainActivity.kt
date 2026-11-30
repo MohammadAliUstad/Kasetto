@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Debug only: `adb shell am start -n <app>/com.yugentech.kasetto.MainActivity --es rom
-        // <file name in roms/>` jumps straight into a game, so it can be tested without the picker
+        // <file name in roms/>` jumps straight into a game, so it can be tested without the picker.
         if (BuildConfig.DEBUG && savedInstanceState == null) {
             intent.getStringExtra("rom")?.let { name ->
                 val rom = File(RomLibrary.romsDir(this), name)
@@ -91,7 +91,8 @@ private fun LibraryScreen() {
                     is RomLibrary.ImportResult.Unsupported ->
                         Toast.makeText(
                                 context,
-                                "${result.fileName} isn't an NES game (.nes, .fds, .unf)",
+                                "${result.fileName} isn't a game Kasetto can play " +
+                                    "(NES: .nes .fds .unf, GBA: .gba)",
                                 Toast.LENGTH_LONG,
                             )
                             .show()
@@ -110,7 +111,7 @@ private fun LibraryScreen() {
         topBar = { TopAppBar(title = { Text("Kasetto") }) },
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                Text("Add NES game")
+                Text("Add game")
             }
         },
     ) { padding ->
@@ -120,7 +121,9 @@ private fun LibraryScreen() {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "No games yet.\nAdd a .nes file you've dumped from your own cartridge.",
+                    text =
+                        "No games yet.\nAdd an NES (.nes) or GBA (.gba) game " +
+                            "dumped from your own cartridge.",
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                 )
@@ -154,7 +157,7 @@ private fun LibraryScreen() {
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "NES",
+                                text = GameSystem.of(game)?.label.orEmpty(),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
