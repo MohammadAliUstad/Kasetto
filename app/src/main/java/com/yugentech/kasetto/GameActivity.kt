@@ -142,7 +142,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                             if (showTouch && !menu.isOpen) {
                                 TouchControls(
                                     emulator = emulator,
-                                    shoulders = system.hasShoulderButtons,
+                                    system = system,
                                     onMenu = { openMenu() },
                                 )
                             }

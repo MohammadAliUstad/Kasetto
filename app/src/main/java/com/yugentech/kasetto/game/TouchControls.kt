@@ -34,7 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.yugentech.kasetto.input.RetroButton
+import com.yugentech.kasetto.FaceLayout
+import com.yugentech.kasetto.GameSystem
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -45,25 +46,27 @@ private val Outline = Color.White.copy(alpha = 0.35f)
 private val Label = Color.White.copy(alpha = 0.85f)
 
 /**
- * Controls on screen, for playing without a controller. Always player 1. [shoulders] adds L and
- * R in the top corners (GBA).
+ * Controls on screen, for playing without a controller. Always player 1. The face buttons,
+ * shoulders and Select follow [system].
  */
 @Composable
-fun TouchControls(emulator: Emulator, shoulders: Boolean, onMenu: () -> Unit) {
+fun TouchControls(emulator: Emulator, system: GameSystem, onMenu: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().navigationBarsPadding().padding(24.dp)) {
-        if (shoulders) {
+        system.shoulderButtons.getOrNull(0)?.let { button ->
             PillButton(
-                label = "L",
+                label = button.label,
                 modifier = Modifier.align(Alignment.TopStart),
                 width = 110.dp,
-                onPress = { emulator.press(0, RetroButton.L, it) },
+                onPress = { emulator.press(0, button.retro, it) },
             )
+        }
+        system.shoulderButtons.getOrNull(1)?.let { button ->
             PillButton(
-                label = "R",
+                label = button.label,
                 // Left of the pause button
                 modifier = Modifier.align(Alignment.TopEnd).padding(end = 68.dp),
                 width = 110.dp,
-                onPress = { emulator.press(0, RetroButton.R, it) },
+                onPress = { emulator.press(0, button.retro, it) },
             )
         }
 
@@ -72,26 +75,19 @@ fun TouchControls(emulator: Emulator, shoulders: Boolean, onMenu: () -> Unit) {
             onDirection = { x, y -> emulator.dpad(0, x.toFloat(), y.toFloat()) },
         )
 
-        // B and A on a slight diagonal, as on the NES and GBA
-        Box(modifier = Modifier.align(Alignment.BottomEnd).size(width = 190.dp, height = 150.dp)) {
-            RoundButton(
-                label = "B",
-                modifier = Modifier.align(Alignment.BottomStart),
-                onPress = { emulator.press(0, RetroButton.B, it) },
-            )
-            RoundButton(
-                label = "A",
-                modifier = Modifier.align(Alignment.TopEnd),
-                onPress = { emulator.press(0, RetroButton.A, it) },
-            )
-        }
+        FaceButtons(
+            system = system,
+            emulator = emulator,
+            modifier = Modifier.align(Alignment.BottomEnd),
+        )
 
         Row(
             modifier = Modifier.align(Alignment.BottomCenter),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            PillButton("SELECT") { emulator.press(0, RetroButton.SELECT, it) }
-            PillButton("START") { emulator.press(0, RetroButton.START, it) }
+            system.menuButtons.reversed().forEach { button ->
+                PillButton(button.label.uppercase()) { emulator.press(0, button.retro, it) }
+            }
         }
 
         PillButton(
@@ -100,6 +96,66 @@ fun TouchControls(emulator: Emulator, shoulders: Boolean, onMenu: () -> Unit) {
             width = 52.dp,
             onPress = { down -> if (down) onMenu() },
         )
+    }
+}
+
+@Composable
+private fun FaceButtons(system: GameSystem, emulator: Emulator, modifier: Modifier = Modifier) {
+    val buttons = system.faceButtons
+    when (system.faceLayout) {
+        // Second button higher, on a slight diagonal, as on the NES and Game Boy
+        FaceLayout.TWO ->
+            Box(modifier = modifier.size(width = 190.dp, height = 150.dp)) {
+                RoundButton(
+                    label = buttons[0].label,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    onPress = { emulator.press(0, buttons[0].retro, it) },
+                )
+                RoundButton(
+                    label = buttons[1].label,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    onPress = { emulator.press(0, buttons[1].retro, it) },
+                )
+            }
+
+        // A, B, C rising to the right, as on the Genesis pad
+        FaceLayout.THREE ->
+            Box(modifier = modifier.size(width = 260.dp, height = 160.dp)) {
+                RoundButton(
+                    label = buttons[0].label,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    onPress = { emulator.press(0, buttons[0].retro, it) },
+                )
+                RoundButton(
+                    label = buttons[1].label,
+                    modifier = Modifier.align(Alignment.Center),
+                    onPress = { emulator.press(0, buttons[1].retro, it) },
+                )
+                RoundButton(
+                    label = buttons[2].label,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    onPress = { emulator.press(0, buttons[2].retro, it) },
+                )
+            }
+
+        // Left, bottom, top, right, as on the SNES pad
+        FaceLayout.DIAMOND ->
+            Box(modifier = modifier.size(220.dp)) {
+                val places =
+                    listOf(
+                        Alignment.CenterStart,
+                        Alignment.BottomCenter,
+                        Alignment.TopCenter,
+                        Alignment.CenterEnd,
+                    )
+                buttons.zip(places).forEach { (button, place) ->
+                    RoundButton(
+                        label = button.label,
+                        modifier = Modifier.align(place),
+                        onPress = { emulator.press(0, button.retro, it) },
+                    )
+                }
+            }
     }
 }
 
