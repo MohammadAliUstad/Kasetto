@@ -78,9 +78,13 @@ class Emulator(private val view: GLRetroView) {
      * menu was open, put it back to sleep.
      */
     fun reapplyPauseAfterForeground() {
-        if (!isPaused) return
-        view.onPause()
-        LibretroDroid.pause()
+        // LibretroDroid's own resume observer is added later than ours (once the surface exists),
+        // so it runs after this one. Posting puts the pause after it.
+        view.post {
+            if (!isPaused) return@post
+            view.onPause()
+            LibretroDroid.pause()
+        }
     }
 
     fun reset() = view.reset()

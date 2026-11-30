@@ -102,6 +102,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         }
 
         hideSystemBars()
+        pinRefreshRate()
         session = GameSession(this, system, rom, lifecycleScope)
         profiles = ControllerProfiles(this)
         menu = GameMenu(this, system)
@@ -117,7 +118,9 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 shader = session.filter.shader
                 // The game's battery save, so in-game saves carry over between sessions
                 saveRAMState = session.initialSram()
-                preferLowLatencyAudio = true
+                // The low-latency buffer is only ~4 frames, so any hitch longer than two frames
+                // runs it dry and crackles. The default (~8 frames) adds ~30 ms but plays cleanly.
+                preferLowLatencyAudio = false
                 rumbleEventsEnabled = false
             }
 
@@ -137,7 +140,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         val overlay =
             ComposeView(this).apply {
                 setContent {
-                    MaterialTheme(colorScheme = dynamicDarkColorScheme(this@GameActivity)) {
+                    com.yugentech.kasetto.ui.theme.KasettoTheme(darkTheme = true) {
                         Box(Modifier.fillMaxSize()) {
                             val showTouch =
                                 when (touchMode) {
@@ -477,6 +480,26 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     // endregion
 
     private fun prefs() = getSharedPreferences("game", Context.MODE_PRIVATE)
+
+    /**
+     * Locks the screen to the refresh rate closest to 60 Hz while playing. LibretroDroid reads the
+     * refresh rate once at start and paces the game by it, so on phones that switch between 60 and
+     * 120 Hz on their own (Pixel "Smooth Display") the game would run at double speed whenever the
+     * screen went to 120 Hz, and the audio buffer would overflow.
+     */
+    private fun pinRefreshRate() {
+        @Suppress("DEPRECATION") val display = windowManager.defaultDisplay
+        val current = display.mode
+        val best =
+            display.supportedModes
+                .filter {
+                    it.physicalWidth == current.physicalWidth &&
+                        it.physicalHeight == current.physicalHeight
+                }
+                .minByOrNull { kotlin.math.abs(it.refreshRate - 60f) } ?: return
+        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        Log.i(TAG, "Display mode ${best.modeId} at ${best.refreshRate} Hz")
+    }
 
     private fun hideSystemBars() {
         WindowCompat.getInsetsController(window, window.decorView).apply {
