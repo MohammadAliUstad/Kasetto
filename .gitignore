@@ -20,3 +20,14 @@
 *.unf
 *.unif
 *.gba
+*.sfc
+*.smc
+*.gen
+*.smd
+*.sms
+*.gg
+*.gb
+*.gbc
+*.zip
+*.state*
+*.srm

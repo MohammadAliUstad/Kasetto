@@ -1,69 +1,20 @@
 package com.yugentech.kasetto
 
 import android.content.Context
-import android.net.Uri
-import android.provider.OpenableColumns
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
- * App storage folders. The game list itself now lives in
- * [com.yugentech.kasetto.library.GameLibrary]; [list] and [import] here are kept only until the
- * library screen moves over to it.
+ * Kasetto's folders in app storage. The game list itself is
+ * [com.yugentech.kasetto.library.GameLibrary].
  */
 object RomLibrary {
 
-    /** Every file type some core can load. */
-    val SUPPORTED_EXTENSIONS = GameSystem.ALL_EXTENSIONS
-
+    /** Games added one at a time are copied here. */
     fun romsDir(context: Context): File = File(context.filesDir, "roms").apply { mkdirs() }
 
     /** Where cores look for BIOS files (the Famicom Disk System needs `disksys.rom` here). */
     fun systemDir(context: Context): File = File(context.filesDir, "system").apply { mkdirs() }
 
+    /** Handed to the cores as their save folder. Kasetto keeps its own saves in GameSession. */
     fun savesDir(context: Context): File = File(context.filesDir, "saves").apply { mkdirs() }
-
-    fun list(context: Context): List<File> =
-        romsDir(context)
-            .listFiles()
-            .orEmpty()
-            .filter { it.extension.lowercase() in SUPPORTED_EXTENSIONS }
-            .sortedBy { it.name.lowercase() }
-
-    sealed interface ImportResult {
-        data class Added(val file: File) : ImportResult
-
-        data class Unsupported(val fileName: String) : ImportResult
-
-        data class Failed(val error: Throwable) : ImportResult
-    }
-
-    suspend fun import(context: Context, uri: Uri): ImportResult =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                    val name = displayName(context, uri) ?: uri.lastPathSegment ?: "game"
-                    val extension = name.substringAfterLast('.', "").lowercase()
-                    if (extension !in SUPPORTED_EXTENSIONS) {
-                        return@runCatching ImportResult.Unsupported(name)
-                    }
-
-                    val target = File(romsDir(context), File(name).name)
-                    context.contentResolver.openInputStream(uri).use { input ->
-                        requireNotNull(input) { "Could not open $name" }
-                        target.outputStream().use { output -> input.copyTo(output) }
-                    }
-                    ImportResult.Added(target)
-                }
-                .getOrElse { ImportResult.Failed(it) }
-        }
-
-    fun delete(file: File) {
-        file.delete()
-    }
-
-    private fun displayName(context: Context, uri: Uri): String? =
-        context.contentResolver
-            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
 }

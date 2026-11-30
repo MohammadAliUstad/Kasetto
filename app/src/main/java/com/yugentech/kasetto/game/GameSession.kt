@@ -5,11 +5,13 @@ import android.util.Log
 import androidx.core.content.edit
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.ShaderConfig
+import com.yugentech.kasetto.BuildConfig
 import com.yugentech.kasetto.GameSystem
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.Deflater
 import java.util.zip.Inflater
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -208,13 +210,32 @@ class GameSession(
     }
 
     private val rewind = RewindBuffer(REWIND_MAX_BYTES)
+    private var captures = 0
 
     private fun startRewindCapture() {
         scope.launch(Dispatchers.IO) {
             while (isActive) {
                 delay(REWIND_CAPTURE_MS)
                 if (!isRewindEnabled || rewindHeld || !isRunning) continue
-                runCatching { rewind.push(view.serializeState()) }
+                // Taken between frames on the core's thread; only the snapshot itself is done
+                // there, compressing happens here
+                val snapshot = CompletableDeferred<Pair<ByteArray, Long>?>()
+                view.queueEvent {
+                    val start = System.nanoTime()
+                    val state = runCatching { view.serializeState(useEmulationThread = false) }
+                    snapshot.complete(state.getOrNull()?.let { it to System.nanoTime() - start })
+                }
+                val (state, coreNanos) = snapshot.await() ?: continue
+                val compressStart = System.nanoTime()
+                rewind.push(state)
+                if (BuildConfig.DEBUG && ++captures % 25 == 0) {
+                    Log.d(
+                        TAG,
+                        "Rewind: state ${state.size / 1024} KB, core thread ${coreNanos / 1000} us, " +
+                            "compress ${(System.nanoTime() - compressStart) / 1000} us, " +
+                            "buffer ${rewind.sizeBytes / 1024} KB",
+                    )
+                }
             }
         }
     }
@@ -273,6 +294,9 @@ class GameSession(
 private class RewindBuffer(private val maxBytes: Long) {
     private val snapshots = ArrayDeque<ByteArray>()
     private var totalBytes = 0L
+
+    val sizeBytes: Long
+        @Synchronized get() = totalBytes
 
     @Synchronized
     fun push(state: ByteArray) {

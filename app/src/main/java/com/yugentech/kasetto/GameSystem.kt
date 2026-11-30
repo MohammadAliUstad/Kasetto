@@ -29,6 +29,8 @@ enum class GameSystem(
     val faceButtons: List<SystemButton>,
     val faceLayout: FaceLayout,
     val shoulderButtons: List<SystemButton> = emptyList(),
+    /** Buttons only a controller gets, not the touch layout (e.g. the Genesis 6-button pad's). */
+    val controllerButtons: List<SystemButton> = emptyList(),
     val hasSelect: Boolean = true,
     /** The system's folder name on the libretro thumbnail server, for box art. */
     val thumbnailFolder: String,
@@ -72,6 +74,15 @@ enum class GameSystem(
                 SystemButton("C", RetroButton.A),
             ),
         faceLayout = FaceLayout.THREE,
+        // The 6-button pad, which fighting games use. The core switches to it on its own for games
+        // that support it, and reads X, Y, Z and Mode from RetroPad L, X, R and Select.
+        controllerButtons =
+            listOf(
+                SystemButton("X", RetroButton.L),
+                SystemButton("Y", RetroButton.X),
+                SystemButton("Z", RetroButton.R),
+                SystemButton("Mode", RetroButton.SELECT),
+            ),
         hasSelect = false,
         thumbnailFolder = "Sega - Mega Drive - Genesis",
     ),
@@ -135,7 +146,7 @@ enum class GameSystem(
 
     /** Every button the console has, which are the ones offered for remapping. */
     val buttons: List<SystemButton>
-        get() = faceButtons + shoulderButtons + menuButtons
+        get() = faceButtons + controllerButtons + shoulderButtons + menuButtons
 
     companion object {
         val ALL_EXTENSIONS: Set<String> = entries.flatMap { it.extensions }.toSet()

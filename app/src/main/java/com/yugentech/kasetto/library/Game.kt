@@ -3,6 +3,8 @@ package com.yugentech.kasetto.library
 import android.net.Uri
 import com.yugentech.kasetto.GameSystem
 import java.io.File
+import java.io.InputStream
+import java.util.zip.ZipInputStream
 
 /** Where a game's file lives. */
 sealed interface GameSource {
@@ -30,7 +32,41 @@ data class Game(
     val lastPlayedAt: Long?,
     /** Epoch ms when it first appeared in the library. */
     val addedAt: Long,
+    /** For a zipped game ([fileName] ends in .zip): the game file inside it. */
+    val archiveEntry: String? = null,
 )
+
+/** Zipped games: most game files are passed around as .zip, one game per archive. */
+internal object Archives {
+
+    fun isArchive(fileName: String) = fileName.endsWith(".zip", ignoreCase = true)
+
+    /** The name of the first file in the zip that some console plays, or null if there isn't one. */
+    fun gameIn(open: () -> InputStream?): String? =
+        runCatching {
+                open()?.let(::ZipInputStream)?.use { zip ->
+                    generateSequence { zip.nextEntry }
+                        .filterNot { it.isDirectory }
+                        .map { it.name }
+                        .firstOrNull { GameSystem.ofName(it) != null }
+                }
+            }
+            .getOrNull()
+
+    /** Unpacks [entry] from the zip into [target]. */
+    fun extract(open: () -> InputStream?, entry: String, target: File) {
+        val input = requireNotNull(open()) { "Could not open the archive" }
+        ZipInputStream(input).use { zip ->
+            while (true) {
+                val next = zip.nextEntry ?: error("$entry is missing from the archive")
+                if (next.name == entry) {
+                    target.outputStream().use { zip.copyTo(it) }
+                    return
+                }
+            }
+        }
+    }
+}
 
 /** A folder the user added; every game inside it (and its subfolders) is in the library. */
 data class LibraryFolder(val uri: Uri, val name: String)

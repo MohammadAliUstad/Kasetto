@@ -11,6 +11,7 @@ import com.yugentech.kasetto.GameActivity
 import com.yugentech.kasetto.GameSystem
 import com.yugentech.kasetto.RomLibrary
 import java.io.File
+import java.io.InputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -80,9 +81,13 @@ class GameLibrary private constructor(private val context: Context) {
         withContext(Dispatchers.IO) {
             runCatching {
                     val name = displayName(uri) ?: uri.lastPathSegment ?: "game"
-                    if (GameSystem.ofName(name) == null) {
-                        return@runCatching ImportResult.Unsupported(name)
-                    }
+                    val playable =
+                        if (Archives.isArchive(name)) {
+                            Archives.gameIn { context.contentResolver.openInputStream(uri) } != null
+                        } else {
+                            GameSystem.ofName(name) != null
+                        }
+                    if (!playable) return@runCatching ImportResult.Unsupported(name)
                     val target = File(romsDir(context), File(name).name)
                     context.contentResolver.openInputStream(uri).use { input ->
                         requireNotNull(input) { "Could not open $name" }
@@ -178,13 +183,9 @@ class GameLibrary private constructor(private val context: Context) {
     fun play(context: Context, game: Game) {
         scope.launch {
             val file =
-                when (val source = game.source) {
-                    is GameSource.Local -> source.file
-                    is GameSource.Document ->
-                        runCatching { copyToCache(source.uri, game.fileName) }
-                            .onFailure { Log.e(TAG, "Couldn't open ${game.fileName}", it) }
-                            .getOrNull() ?: return@launch
-                }
+                runCatching { fileToPlay(game) }
+                    .onFailure { Log.e(TAG, "Couldn't open ${game.fileName}", it) }
+                    .getOrNull() ?: return@launch
             mutex.withLock {
                 val current = meta[game.id] ?: Meta(false, null, game.addedAt)
                 meta[game.id] = current.copy(lastPlayedAt = System.currentTimeMillis())
@@ -201,14 +202,33 @@ class GameLibrary private constructor(private val context: Context) {
         }
     }
 
-    private fun copyToCache(uri: Uri, fileName: String): File {
+    /**
+     * A real file the core can load: the game itself when it's in app storage, otherwise a copy in
+     * the cache (a folder game, or the game unpacked from its zip).
+     */
+    private fun fileToPlay(game: Game): File {
+        val source = game.source
+        val entry = game.archiveEntry
+        if (entry == null && source is GameSource.Local) return source.file
+        val open: () -> InputStream? =
+            when (source) {
+                is GameSource.Local -> { -> source.file.inputStream() }
+                is GameSource.Document -> { -> context.contentResolver.openInputStream(source.uri) }
+            }
+
+        // Named after the game file itself, so saves and states match however it's opened
+        val name = File(entry ?: game.fileName).name
         val dir = File(context.cacheDir, "playing").apply { mkdirs() }
         // Only the game being played is kept
-        dir.listFiles()?.filter { it.name != fileName }?.forEach { it.delete() }
-        val target = File(dir, fileName)
-        context.contentResolver.openInputStream(uri).use { input ->
-            requireNotNull(input) { "Could not open $fileName" }
-            target.outputStream().use { input.copyTo(it) }
+        dir.listFiles()?.filter { it.name != name }?.forEach { it.delete() }
+        val target = File(dir, name)
+        if (entry != null) {
+            Archives.extract(open, entry, target)
+        } else {
+            open().use { input ->
+                requireNotNull(input) { "Could not open ${game.fileName}" }
+                target.outputStream().use { input.copyTo(it) }
+            }
         }
         return target
     }
@@ -222,8 +242,12 @@ class GameLibrary private constructor(private val context: Context) {
         scope.launch {
             _isScanning.value = true
             try {
-                val folders = mutex.withLock { _folders.value }
-                val results = folders.associate { it.uri.toString() to scanFolder(it.uri) }
+                val (folders, known) =
+                    mutex.withLock {
+                        _folders.value to
+                            scanned.values.flatten().associate { it.id to it.archiveEntry }
+                    }
+                val results = folders.associate { it.uri.toString() to scanFolder(it.uri, known) }
                 mutex.withLock {
                     scanned.clear()
                     scanned.putAll(results)
@@ -237,7 +261,8 @@ class GameLibrary private constructor(private val context: Context) {
         }
     }
 
-    private fun scanFolder(treeUri: Uri): List<Game> {
+    /** [knownZips]: what's inside zips seen before, by id, so they aren't opened again. */
+    private fun scanFolder(treeUri: Uri, knownZips: Map<String, String?>): List<Game> {
         val found = mutableListOf<Game>()
         val rootId =
             runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
@@ -263,9 +288,20 @@ class GameLibrary private constructor(private val context: Context) {
                                 pending += id
                                 continue
                             }
-                            val system = GameSystem.ofName(name) ?: continue
                             val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                            found += game(uri.toString(), name, system, GameSource.Document(uri, treeUri))
+                            val entry =
+                                if (Archives.isArchive(name)) {
+                                    knownZips[uri.toString()]
+                                        ?: Archives.gameIn {
+                                            context.contentResolver.openInputStream(uri)
+                                        }
+                                        ?: continue
+                                } else {
+                                    null
+                                }
+                            val system = GameSystem.ofName(entry ?: name) ?: continue
+                            val source = GameSource.Document(uri, treeUri)
+                            found += game(uri.toString(), name, system, source, entry)
                         }
                     }
                 }
@@ -282,7 +318,13 @@ class GameLibrary private constructor(private val context: Context) {
         if (id !in meta) meta[id] = Meta(false, null, System.currentTimeMillis())
     }
 
-    private fun game(id: String, fileName: String, system: GameSystem, source: GameSource): Game {
+    private fun game(
+        id: String,
+        fileName: String,
+        system: GameSystem,
+        source: GameSource,
+        archiveEntry: String? = null,
+    ): Game {
         val m = meta[id]
         return Game(
             id = id,
@@ -294,20 +336,34 @@ class GameLibrary private constructor(private val context: Context) {
             isFavorite = m?.favorite ?: false,
             lastPlayedAt = m?.lastPlayedAt,
             addedAt = m?.addedAt ?: System.currentTimeMillis(),
+            archiveEntry = archiveEntry,
         )
     }
+
+    // What's inside zips in app storage, by path and modification time
+    private val localZips = mutableMapOf<String, String?>()
 
     private suspend fun publish() {
         val list =
             mutex.withLock {
                 val local =
                     romsDir(context).listFiles().orEmpty().mapNotNull { file ->
-                        val system = GameSystem.of(file) ?: return@mapNotNull null
+                        val entry =
+                            if (Archives.isArchive(file.name)) {
+                                localZips.getOrPut("${file.path}:${file.lastModified()}") {
+                                    Archives.gameIn { file.inputStream() }
+                                } ?: return@mapNotNull null
+                            } else {
+                                null
+                            }
+                        val system = GameSystem.ofName(entry ?: file.name) ?: return@mapNotNull null
                         touch(file.absolutePath)
-                        game(file.absolutePath, file.name, system, GameSource.Local(file))
+                        game(file.absolutePath, file.name, system, GameSource.Local(file), entry)
                     }
                 val fromFolders =
-                    scanned.values.flatten().map { game(it.id, it.fileName, it.system, it.source) }
+                    scanned.values.flatten().map {
+                        game(it.id, it.fileName, it.system, it.source, it.archiveEntry)
+                    }
                 (local + fromFolders)
                     .filterNot { it.id in hidden }
                     .distinctBy { it.id }
@@ -347,11 +403,14 @@ class GameLibrary private constructor(private val context: Context) {
                         val array = folders.getJSONArray(folderUri)
                         scanned[folderUri] =
                             (0 until array.length()).mapNotNull { i ->
-                                val entry = array.getJSONObject(i)
-                                val name = entry.getString("name")
-                                val system = GameSystem.ofName(name) ?: return@mapNotNull null
-                                val uri = entry.getString("uri").toUri()
-                                game(uri.toString(), name, system, GameSource.Document(uri, folderUri.toUri()))
+                                val saved = array.getJSONObject(i)
+                                val name = saved.getString("name")
+                                val inside = saved.optString("entry").ifEmpty { null }
+                                val system =
+                                    GameSystem.ofName(inside ?: name) ?: return@mapNotNull null
+                                val uri = saved.getString("uri").toUri()
+                                val source = GameSource.Document(uri, folderUri.toUri())
+                                game(uri.toString(), name, system, source, inside)
                             }
                     }
                 }
@@ -393,7 +452,12 @@ class GameLibrary private constructor(private val context: Context) {
                                 folder,
                                 JSONArray().apply {
                                     games.forEach {
-                                        put(JSONObject().put("uri", it.id).put("name", it.fileName))
+                                        put(
+                                            JSONObject()
+                                                .put("uri", it.id)
+                                                .put("name", it.fileName)
+                                                .put("entry", it.archiveEntry ?: "")
+                                        )
                                     }
                                 },
                             )
