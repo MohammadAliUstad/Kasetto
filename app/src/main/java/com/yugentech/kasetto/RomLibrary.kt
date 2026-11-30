@@ -8,9 +8,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The games the user has added. For now each picked file is copied into the app's own storage,
- * because the emulator core loads games from a real file path. Phase 3 replaces this with
- * scanning a folder the user chooses.
+ * App storage folders. The game list itself now lives in
+ * [com.yugentech.kasetto.library.GameLibrary]; [list] and [import] here are kept only until the
+ * library screen moves over to it.
  */
 object RomLibrary {
 
