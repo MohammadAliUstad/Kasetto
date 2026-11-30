@@ -1,5 +1,6 @@
 package com.yugentech.kasetto.game
 
+import android.text.format.DateUtils
 import android.view.InputDevice
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,7 +39,30 @@ interface GameMenuActions {
     val touchMode: TouchMode
 
     fun cycleTouchMode()
+
+    /** Save-state slots are numbered 1 to [STATE_SLOTS]. Both call [GameMenu.showNotice] when done. */
+    fun saveState(slot: Int)
+
+    fun loadState(slot: Int)
+
+    /** When the slot was saved (epoch ms), or null when it's empty. */
+    fun slotSavedAt(slot: Int): Long?
+
+    /** E.g. "2x". */
+    val speedLabel: String
+
+    fun cycleSpeed()
+
+    val filterLabel: String
+
+    fun cycleFilter()
+
+    val rewindEnabled: Boolean
+
+    fun toggleRewind()
 }
+
+const val STATE_SLOTS = 4
 
 /** A button the menu is waiting for, for remapping. */
 data class Capture(
@@ -70,6 +94,10 @@ class GameMenu(private val actions: GameMenuActions, private val system: GameSys
         data class Buttons(val deviceId: Int) : Page
 
         data object Players : Page
+
+        data object SaveState : Page
+
+        data object LoadState : Page
     }
 
     var isOpen by mutableStateOf(false)
@@ -146,6 +174,12 @@ class GameMenu(private val actions: GameMenuActions, private val system: GameSys
         }
     }
 
+    /** A line under the title, e.g. "Saved to slot 2". */
+    fun showNotice(text: String?) {
+        notice = text
+        revision++
+    }
+
     fun cancelCapture(message: String? = null) {
         capture = null
         notice = message
@@ -163,6 +197,8 @@ class GameMenu(private val actions: GameMenuActions, private val system: GameSys
                 Page.Main -> "Paused"
                 Page.Controls -> "Controls"
                 Page.Players -> "Players"
+                Page.SaveState -> "Save state"
+                Page.LoadState -> "Load state"
                 is Page.Buttons -> "Buttons: ${deviceName(page.deviceId)}"
             }
 
@@ -173,6 +209,20 @@ class GameMenu(private val actions: GameMenuActions, private val system: GameSys
             Page.Main ->
                 listOf(
                     MenuItem("Resume") { actions.resume() },
+                    MenuItem("Save state") { push(Page.SaveState) },
+                    MenuItem("Load state", enabled = anySlotSaved()) { push(Page.LoadState) },
+                    MenuItem("Speed", actions.speedLabel) {
+                        actions.cycleSpeed()
+                        revision++
+                    },
+                    MenuItem("Screen filter", actions.filterLabel) {
+                        actions.cycleFilter()
+                        revision++
+                    },
+                    MenuItem("Rewind (hold L2)", if (actions.rewindEnabled) "On" else "Off") {
+                        actions.toggleRewind()
+                        revision++
+                    },
                     MenuItem("Reset game") { actions.reset() },
                     MenuItem("Controls") { push(Page.Controls) },
                     MenuItem("Players") { push(Page.Players) },
@@ -245,8 +295,28 @@ class GameMenu(private val actions: GameMenuActions, private val system: GameSys
                     )
                 }
             }
+
+            Page.SaveState ->
+                (1..STATE_SLOTS).map { slot ->
+                    MenuItem("Slot $slot", slotDetail(slot)) { actions.saveState(slot) }
+                }
+
+            Page.LoadState ->
+                (1..STATE_SLOTS).map { slot ->
+                    MenuItem("Slot $slot", slotDetail(slot), enabled = actions.slotSavedAt(slot) != null) {
+                        actions.loadState(slot)
+                    }
+                }
         }
     }
+
+    private fun anySlotSaved() = (1..STATE_SLOTS).any { actions.slotSavedAt(it) != null }
+
+    private fun slotDetail(slot: Int): String =
+        actions.slotSavedAt(slot)?.let {
+            DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)
+                .toString()
+        } ?: "Empty"
 
     private fun push(page: Page) {
         pages = pages + page

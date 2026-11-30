@@ -1,0 +1,335 @@
+package com.yugentech.kasetto.game
+
+import android.content.Context
+import android.util.Log
+import androidx.core.content.edit
+import com.swordfish.libretrodroid.GLRetroView
+import com.swordfish.libretrodroid.ShaderConfig
+import com.yugentech.kasetto.GameSystem
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.Deflater
+import java.util.zip.Inflater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The look of the picture. */
+enum class ScreenFilter(val label: String, val shader: ShaderConfig) {
+    SHARP("Sharp pixels", ShaderConfig.Sharp),
+    SMOOTH("Smooth", ShaderConfig.Default),
+    CRT("CRT TV", ShaderConfig.CRT),
+    LCD("Handheld LCD", ShaderConfig.LCD),
+    UPSCALE("Upscaled", ShaderConfig.CUT2());
+
+    fun next(): ScreenFilter = entries[(ordinal + 1) % entries.size]
+}
+
+/**
+ * Everything kept for one game while it runs: battery saves, save states, resuming where you left
+ * off, fast-forward and rewind. The emulator calls block until the core's thread runs them, so
+ * they're made off the main thread except where noted.
+ */
+class GameSession(
+    context: Context,
+    private val system: GameSystem,
+    rom: File,
+    private val scope: CoroutineScope,
+) {
+    private val baseName = rom.nameWithoutExtension
+    private val savesDir = File(context.filesDir, "saves/${system.name}").apply { mkdirs() }
+    private val statesDir = File(context.filesDir, "states/${system.name}").apply { mkdirs() }
+    private val sramFile = File(savesDir, "$baseName.srm")
+    private val prefs = context.getSharedPreferences("game", Context.MODE_PRIVATE)
+    private lateinit var view: GLRetroView
+
+    /** Hands over the view once it's built (it needs [initialSram] first). */
+    fun attach(view: GLRetroView) {
+        this.view = view
+    }
+
+    /** False while the game is paused, so rewind doesn't fill up with identical frames. */
+    @Volatile var isRunning = true
+
+    /** Set once the core has drawn its first frame; before that there's nothing to save. */
+    @Volatile
+    var isReady = false
+        private set
+
+    private var lastSram: ByteArray? = null
+
+    /** Battery save to hand the core at start, so in-game saves survive between sessions. */
+    fun initialSram(): ByteArray? =
+        sramFile.takeIf { it.exists() }?.readBytes()?.also { lastSram = it }
+
+    /**
+     * Called on the first frame. Picks up from the automatic save if there is one, and starts the
+     * background jobs. Returns true when it resumed.
+     */
+    suspend fun onFirstFrame(): Boolean {
+        isReady = true
+        applySettings()
+        startSramAutosave()
+        startRewindCapture()
+        return autoStateFile().takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
+    }
+
+    // region Battery saves
+
+    /** Writes the battery save if the game changed it. Safe to call from any thread. */
+    fun flushSram() {
+        if (!isReady) return
+        runCatching {
+                val sram = view.serializeSRAM()
+                if (sram.isEmpty() || sram.contentEquals(lastSram)) return
+                writeAtomically(sramFile, sram)
+                lastSram = sram
+            }
+            .onFailure { Log.e(TAG, "Couldn't write the battery save", it) }
+    }
+
+    private fun startSramAutosave() {
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(SRAM_INTERVAL_MS)
+                flushSram()
+            }
+        }
+    }
+
+    // endregion
+
+    // region Save states
+
+    /** When each manual slot (1-4) was saved, or null if empty. */
+    fun slotSavedAt(slot: Int): Long? = slotFile(slot).takeIf { it.exists() }?.lastModified()
+
+    suspend fun saveState(slot: Int): Boolean = saveStateFile(slotFile(slot))
+
+    suspend fun loadState(slot: Int): Boolean =
+        slotFile(slot).takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
+
+    /**
+     * Saves the battery save and a state to resume from next time. Blocks until done, so it can
+     * run while the screen is closing, before the core shuts down.
+     */
+    fun saveOnExit() {
+        if (!isReady) return
+        flushSram()
+        runCatching { view.serializeState().takeIf { it.isNotEmpty() }?.let { writeAtomically(autoStateFile(), it) } }
+            .onFailure { Log.e(TAG, "Couldn't save the resume state", it) }
+    }
+
+    private suspend fun saveStateFile(file: File): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!isReady) return@withContext false
+            runCatching {
+                    val state = view.serializeState()
+                    if (state.isEmpty()) return@runCatching false
+                    writeAtomically(file, state)
+                    true
+                }
+                .onFailure { Log.e(TAG, "Couldn't save state to ${file.name}", it) }
+                .getOrDefault(false)
+        }
+
+    private suspend fun loadStateFile(file: File): Boolean =
+        withContext(Dispatchers.IO) {
+            runCatching { view.unserializeState(file.readBytes()) }
+                .onFailure { Log.e(TAG, "Couldn't load state ${file.name}", it) }
+                .getOrDefault(false)
+                .also { if (it) rewind.clear() }
+        }
+
+    private fun slotFile(slot: Int) = File(statesDir, "$baseName.state$slot")
+
+    private fun autoStateFile() = File(statesDir, "$baseName.auto.state")
+
+    // endregion
+
+    // region Speed: fast-forward and rewind
+
+    /** The chosen speed (1x-4x), from the menu. */
+    var speed: Int = 1
+        private set
+
+    private var fastForwardHeld = false
+    private var rewindHeld = false
+    private var rewindJob: Job? = null
+
+    var isRewindEnabled: Boolean = prefs.getBoolean(KEY_REWIND, true)
+        private set
+
+    fun cycleSpeed() {
+        speed = if (speed >= MAX_SPEED) 1 else speed + 1
+        applySpeed()
+    }
+
+    /** Held fast-forward (R2 or the touch button): at least [HOLD_SPEED]. */
+    fun setFastForwardHeld(held: Boolean) {
+        if (fastForwardHeld == held) return
+        fastForwardHeld = held
+        applySpeed()
+    }
+
+    private fun applySpeed() {
+        view.frameSpeed = if (fastForwardHeld) maxOf(speed, HOLD_SPEED) else speed
+    }
+
+    fun toggleRewind() {
+        isRewindEnabled = !isRewindEnabled
+        prefs.edit { putBoolean(KEY_REWIND, isRewindEnabled) }
+        if (!isRewindEnabled) rewind.clear()
+    }
+
+    /** Held rewind (L2 or the touch button): steps back through recent snapshots while held. */
+    fun setRewindHeld(held: Boolean) {
+        if (rewindHeld == held || !isRewindEnabled || !isReady) return
+        rewindHeld = held
+        rewindJob?.cancel()
+        if (!held) {
+            view.audioEnabled = true
+            return
+        }
+        // Rewound audio is noise, so it's muted until the button is let go
+        view.audioEnabled = false
+        rewindJob =
+            scope.launch(Dispatchers.IO) {
+                while (isActive) {
+                    val snapshot = rewind.pop() ?: break
+                    runCatching { view.unserializeState(snapshot) }
+                    delay(REWIND_PLAYBACK_MS)
+                }
+            }
+    }
+
+    private val rewind = RewindBuffer(REWIND_MAX_BYTES)
+
+    private fun startRewindCapture() {
+        scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(REWIND_CAPTURE_MS)
+                if (!isRewindEnabled || rewindHeld || !isRunning) continue
+                runCatching { rewind.push(view.serializeState()) }
+            }
+        }
+    }
+
+    // endregion
+
+    // region Screen filter
+
+    var filter: ScreenFilter =
+        ScreenFilter.entries.getOrNull(prefs.getInt(filterKey(), -1)) ?: defaultFilter()
+        private set
+
+    fun cycleFilter() {
+        filter = filter.next()
+        prefs.edit { putInt(filterKey(), filter.ordinal) }
+        view.shader = filter.shader
+    }
+
+    private fun defaultFilter() = ScreenFilter.SHARP
+
+    private fun filterKey() = "filter_${system.name}"
+
+    // endregion
+
+    private fun applySettings() {
+        view.shader = filter.shader
+        applySpeed()
+    }
+
+    private fun writeAtomically(file: File, bytes: ByteArray) {
+        val temp = File(file.parentFile, file.name + ".tmp")
+        temp.writeBytes(bytes)
+        if (!temp.renameTo(file)) {
+            file.delete()
+            temp.renameTo(file)
+        }
+    }
+
+    companion object {
+        private const val TAG = "KasettoSession"
+        private const val KEY_REWIND = "rewind_enabled"
+        private const val SRAM_INTERVAL_MS = 10_000L
+        private const val MAX_SPEED = 4
+        private const val HOLD_SPEED = 3
+        private const val REWIND_CAPTURE_MS = 200L
+        private const val REWIND_PLAYBACK_MS = 66L
+        // Compressed snapshots, so this holds roughly a minute even for GBA and SNES
+        private const val REWIND_MAX_BYTES = 48L * 1024 * 1024
+    }
+}
+
+/**
+ * Recent save states, newest last, compressed (they shrink 5-10x), dropping the oldest once
+ * [maxBytes] is reached.
+ */
+private class RewindBuffer(private val maxBytes: Long) {
+    private val snapshots = ArrayDeque<ByteArray>()
+    private var totalBytes = 0L
+
+    @Synchronized
+    fun push(state: ByteArray) {
+        if (state.isEmpty()) return
+        val packed = compress(state)
+        snapshots.addLast(packed)
+        totalBytes += packed.size
+        while (totalBytes > maxBytes && snapshots.isNotEmpty()) {
+            totalBytes -= snapshots.removeFirst().size
+        }
+    }
+
+    @Synchronized
+    fun pop(): ByteArray? {
+        val packed = snapshots.removeLastOrNull() ?: return null
+        totalBytes -= packed.size
+        return decompress(packed)
+    }
+
+    @Synchronized
+    fun clear() {
+        snapshots.clear()
+        totalBytes = 0
+    }
+
+    private fun compress(data: ByteArray): ByteArray {
+        val deflater = Deflater(Deflater.BEST_SPEED)
+        deflater.setInput(data)
+        deflater.finish()
+        val out = ByteArrayOutputStream(data.size / 4)
+        val buffer = ByteArray(16 * 1024)
+        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+        deflater.end()
+        // Prefix the original size so decompressing can allocate exactly
+        val size = data.size
+        return byteArrayOf(
+            (size ushr 24).toByte(),
+            (size ushr 16).toByte(),
+            (size ushr 8).toByte(),
+            size.toByte(),
+        ) + out.toByteArray()
+    }
+
+    private fun decompress(packed: ByteArray): ByteArray {
+        val size =
+            (packed[0].toInt() and 0xFF shl 24) or
+                (packed[1].toInt() and 0xFF shl 16) or
+                (packed[2].toInt() and 0xFF shl 8) or
+                (packed[3].toInt() and 0xFF)
+        val inflater = Inflater()
+        inflater.setInput(packed, 4, packed.size - 4)
+        val result = ByteArray(size)
+        var offset = 0
+        while (offset < size && !inflater.finished()) {
+            offset += inflater.inflate(result, offset, size - offset)
+        }
+        inflater.end()
+        return result
+    }
+}

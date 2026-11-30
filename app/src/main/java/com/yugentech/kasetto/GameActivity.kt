@@ -36,11 +36,11 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
-import com.swordfish.libretrodroid.ShaderConfig
 import com.yugentech.kasetto.game.Emulator
 import com.yugentech.kasetto.game.GameMenu
 import com.yugentech.kasetto.game.GameMenuActions
 import com.yugentech.kasetto.game.GameMenuOverlay
+import com.yugentech.kasetto.game.GameSession
 import com.yugentech.kasetto.game.TouchControls
 import com.yugentech.kasetto.game.TouchMode
 import com.yugentech.kasetto.input.ControllerProfiles
@@ -53,6 +53,8 @@ import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -66,6 +68,8 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     private lateinit var emulator: Emulator
     private lateinit var profiles: ControllerProfiles
     private lateinit var menu: GameMenu
+    private lateinit var session: GameSession
+    private lateinit var system: GameSystem
 
     private val slots = PlayerSlots(Emulator.MAX_PLAYERS)
     private val inputManager by lazy { getSystemService(InputManager::class.java) }
@@ -90,8 +94,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
             finish()
             return
         }
-        val system = GameSystem.of(rom)
-        if (system == null) {
+        system = GameSystem.of(rom) ?: run {
             Toast.makeText(this, "Kasetto can't play .${rom.extension} files", Toast.LENGTH_LONG)
                 .show()
             finish()
@@ -99,6 +102,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         }
 
         hideSystemBars()
+        session = GameSession(this, system, rom, lifecycleScope)
         profiles = ControllerProfiles(this)
         menu = GameMenu(this, system)
         touchMode = TouchMode.entries[prefs().getInt(KEY_TOUCH_MODE, TouchMode.AUTO.ordinal)]
@@ -110,8 +114,9 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 gameFilePath = rom.absolutePath
                 systemDirectory = RomLibrary.systemDir(this@GameActivity).absolutePath
                 savesDirectory = RomLibrary.savesDir(this@GameActivity).absolutePath
-                // Crisp pixels; CRT and LCD looks come in Phase 5
-                shader = ShaderConfig.Sharp
+                shader = session.filter.shader
+                // The game's battery save, so in-game saves carry over between sessions
+                saveRAMState = session.initialSram()
                 preferLowLatencyAudio = true
                 rumbleEventsEnabled = false
             }
@@ -119,6 +124,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         // Not focusable: input goes through this activity, never straight to the view
         retroView = GLRetroView(this, data).apply { isFocusable = false }
         emulator = Emulator(retroView)
+        session.attach(retroView)
         // GLRetroView starts, pauses and stops the core on this activity's lifecycle
         lifecycle.addObserver(retroView)
         // Added after it, so this runs after LibretroDroid resumes the game on return to the app
@@ -190,6 +196,15 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 }
         }
 
+        // Once the core is running: pick up where the player left off last time
+        lifecycleScope.launch {
+            retroView.getGLRetroEvents().filterIsInstance<GLRetroView.GLRetroEvents.FrameRendered>().first()
+            if (session.onFirstFrame()) {
+                Toast.makeText(this@GameActivity, "Picked up where you left off", Toast.LENGTH_SHORT)
+                    .show()
+            }
+        }
+
         lifecycleScope.launch {
             retroView.getGLRetroErrors().collect { code ->
                 Log.e(TAG, "LibretroDroid error $code for $romPath")
@@ -197,6 +212,12 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 finish()
             }
         }
+    }
+
+    override fun onStop() {
+        // Before the core shuts down; also covers quitting from the menu
+        if (::session.isInitialized) session.saveOnExit()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -272,6 +293,9 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         val port = slots.portFor(device) ?: return true
         val button = profiles.mappingFor(device.descriptor)[keyCode]
         when {
+            // None of the consoles have L2/R2, so they're rewind and fast-forward
+            button == RetroButton.L2 && !systemHas(button) -> session.setRewindHeld(isDown)
+            button == RetroButton.R2 && !systemHas(button) -> session.setFastForwardHeld(isDown)
             button != null -> emulator.press(port, button, isDown)
             // A controller Back button that isn't mapped to anything opens the menu
             isDown && keyCode == KeyEvent.KEYCODE_BACK -> openMenu()
@@ -311,6 +335,13 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         }
 
         val port = slots.portFor(device) ?: return true
+        // Analog triggers, on controllers that report them as axes rather than buttons
+        if (device.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null) {
+            session.setRewindHeld(event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > STICK_THRESHOLD)
+        }
+        if (device.getMotionRange(MotionEvent.AXIS_RTRIGGER) != null) {
+            session.setFastForwardHeld(event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > STICK_THRESHOLD)
+        }
         emulator.dpad(port, x.toFloat(), y.toFloat())
         emulator.leftStick(port, stickX, stickY)
         emulator.rightStick(
@@ -320,6 +351,8 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         )
         return true
     }
+
+    private fun systemHas(button: RetroButton) = system.buttons.any { it.retro == button }
 
     private fun digital(axis: Float): Int =
         when {
@@ -362,6 +395,9 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         if (menu.isOpen) return
         heldKeys.clear()
         menuStickY.clear()
+        session.setRewindHeld(false)
+        session.setFastForwardHeld(false)
+        session.isRunning = false
         emulator.pause()
         menu.open(notice)
     }
@@ -369,6 +405,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     override fun resume() {
         captureTimeout?.cancel()
         menu.close()
+        session.isRunning = true
         emulator.resume()
     }
 
@@ -397,6 +434,36 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         touchMode = touchMode.next()
         prefs().edit { putInt(KEY_TOUCH_MODE, touchMode.ordinal) }
     }
+
+    override fun saveState(slot: Int) {
+        lifecycleScope.launch {
+            val saved = session.saveState(slot)
+            menu.showNotice(if (saved) "Saved to slot $slot" else "Couldn't save")
+        }
+    }
+
+    override fun loadState(slot: Int) {
+        lifecycleScope.launch {
+            if (session.loadState(slot)) resume() else menu.showNotice("Couldn't load slot $slot")
+        }
+    }
+
+    override fun slotSavedAt(slot: Int): Long? = session.slotSavedAt(slot)
+
+    override val speedLabel: String
+        get() = "${session.speed}x"
+
+    override fun cycleSpeed() = session.cycleSpeed()
+
+    override val filterLabel: String
+        get() = session.filter.label
+
+    override fun cycleFilter() = session.cycleFilter()
+
+    override val rewindEnabled: Boolean
+        get() = session.isRewindEnabled
+
+    override fun toggleRewind() = session.toggleRewind()
 
     private fun startCaptureTimeout() {
         captureTimeout?.cancel()
