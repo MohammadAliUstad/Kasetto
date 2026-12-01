@@ -57,6 +57,15 @@ class GLRetroView(
         LibretroDroid.setFrameSpeed(value)
     }
 
+    /**
+     * Kasetto: how many frames to run ahead to hide the game's input lag (0 = off). Costs one
+     * extra emulated frame per frame of run-ahead, plus a state save and load every frame. Off
+     * while fast-forwarding. Applied between frames.
+     */
+    var runAheadFrames: Int by Delegates.observable(0) { _, _, value ->
+        queueEvent { LibretroDroid.setRunAheadFrames(value) }
+    }
+
     var shader: ShaderConfig by Delegates.observable(data.shader) { _, _, value ->
         LibretroDroid.setShaderConfig(buildShader(value))
     }

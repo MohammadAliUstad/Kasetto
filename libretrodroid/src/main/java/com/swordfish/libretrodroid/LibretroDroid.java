@@ -111,6 +111,9 @@ public class LibretroDroid {
 
     public static native void setRumbleEnabled(boolean enabled);
     public static native void setFrameSpeed(int speed);
+
+    // Kasetto: frames to run ahead to hide input lag (0 = off)
+    public static native void setRunAheadFrames(int frames);
     public static native void setAudioEnabled(boolean enabled);
     public static native void setShaderConfig(GLRetroShader shader);
     public static native void setViewport(float x, float y, float width, float height);

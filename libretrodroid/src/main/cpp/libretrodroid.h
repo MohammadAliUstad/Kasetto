@@ -129,6 +129,10 @@ public:
 
     void setFrameSpeed(unsigned int speed);
 
+    // Kasetto: run-ahead. Each displayed frame is computed this many frames into the future and
+    // then rolled back, hiding the game's own input lag. 0 turns it off.
+    void setRunAheadFrames(unsigned int frames);
+
     void setAudioEnabled(bool enabled);
 
     void setShaderConfig(ShaderManager::Config shaderConfig);
@@ -145,6 +149,7 @@ public:
 
 private:
     void updateAudioSampleRateMultiplier();
+    void runFrameAhead();
     float findDefaultAspectRatio(const retro_system_av_info &system_av_info);
     void afterGameLoad();
 
@@ -159,6 +164,13 @@ protected:
 private:
     unsigned int frameSpeed = 1;
     bool audioEnabled = true;
+
+    // Run-ahead (Kasetto)
+    unsigned int runAheadFrames = 0;
+    bool runAheadUnsupported = false;
+    bool suppressVideo = false;
+    bool suppressAudio = false;
+    std::vector<uint8_t> runAheadState;
     bool preferLowLatencyAudio = false;
     bool rumbleEnabled = false;
 

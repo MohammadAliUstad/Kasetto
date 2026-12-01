@@ -457,8 +457,43 @@ void LibretroDroid::step() {
         frames = std::min(requestedFrames, 2u);
     }
 
-    for (size_t i = 0; i < frames * frameSpeed; i++)
-        core->retro_run();
+#ifndef NDEBUG
+    auto stepStart = std::chrono::steady_clock::now();
+#endif
+    size_t totalFrames = frames * frameSpeed;
+    bool useRunAhead = runAheadFrames > 0 && frameSpeed == 1 && !runAheadUnsupported &&
+        !Environment::getInstance().isUseHwAcceleration();
+
+    if (useRunAhead) {
+        // Catch-up frames run normally; only the one that gets shown is run ahead
+        for (size_t i = 0; i + 1 < totalFrames; i++)
+            core->retro_run();
+        runFrameAhead();
+    } else {
+        for (size_t i = 0; i < totalFrames; i++)
+            core->retro_run();
+    }
+
+#ifndef NDEBUG
+    // Debug builds: how long emulating each frame takes, every ~5 seconds
+    {
+        static long long totalMicros = 0, worstMicros = 0;
+        static int count = 0, extraFrames = 0;
+        long long micros = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - stepStart).count();
+        totalMicros += micros;
+        worstMicros = std::max(worstMicros, micros);
+        extraFrames += (int) totalFrames - 1;
+        if (++count == 300) {
+            __android_log_print(ANDROID_LOG_INFO, "KasettoEngine",
+                "Frame time avg %lld us, worst %lld us, catch-up frames %d, run-ahead %u%s",
+                totalMicros / count, worstMicros, extraFrames, runAheadFrames,
+                useRunAhead ? "" : " (inactive)");
+            totalMicros = worstMicros = 0;
+            count = extraFrames = 0;
+        }
+    }
+#endif
 
     if (video && !video->rendersInVideoCallback()) {
         video->renderFrame();
@@ -489,6 +524,47 @@ void LibretroDroid::step() {
 
         video->updateRotation(Environment::getInstance().getScreenRotation());
     }
+}
+
+// Called with coreLock held. The real frame runs with its picture hidden (its sound is kept), the
+// state is saved, the next frames run silently and the last one is shown, then the state goes
+// back. The game carries on from the real frame, but the screen is runAheadFrames ahead of it.
+void LibretroDroid::runFrameAhead() {
+    suppressVideo = true;
+    core->retro_run();
+    suppressVideo = false;
+
+    size_t size = core->retro_serialize_size();
+    if (size == 0) {
+        LOGE("Run-ahead disabled: the core can't save states");
+        runAheadUnsupported = true;
+        core->retro_run();
+        return;
+    }
+    runAheadState.resize(size);
+    if (!core->retro_serialize(runAheadState.data(), size)) {
+        LOGE("Run-ahead disabled: saving state failed");
+        runAheadUnsupported = true;
+        return;
+    }
+
+    suppressAudio = true;
+    for (unsigned int i = 1; i < runAheadFrames; i++) {
+        suppressVideo = true;
+        core->retro_run();
+    }
+    suppressVideo = false;
+    core->retro_run();
+    suppressAudio = false;
+
+    if (!core->retro_unserialize(runAheadState.data(), size)) {
+        LOGE("Run-ahead disabled: loading state failed");
+        runAheadUnsupported = true;
+    }
+}
+
+void LibretroDroid::setRunAheadFrames(unsigned int frames) {
+    runAheadFrames = frames;
 }
 
 float LibretroDroid::getAspectRatio() {
@@ -530,6 +606,8 @@ void LibretroDroid::handleVideoRefresh(
     unsigned int height,
     size_t pitch
 ) {
+    if (suppressVideo) return;
+
     if (video) {
         video->onNewFrame(data, width, height, pitch);
 
@@ -540,7 +618,7 @@ void LibretroDroid::handleVideoRefresh(
 }
 
 size_t LibretroDroid::handleAudioCallback(const int16_t *data, size_t frames) {
-    if (audio && audioEnabled) {
+    if (audio && audioEnabled && !suppressAudio) {
         audio->write(data, frames);
     }
     return frames;
