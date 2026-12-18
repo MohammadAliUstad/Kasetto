@@ -2,8 +2,6 @@
 
 <h1>Kasetto</h1>
 
-<p><i>A retro game player for Android: your own games, a beautiful library, and controls that feel right.</i></p>
-
 </div>
 
 ---
@@ -45,6 +43,8 @@ Kasetto comes with no games. Game files are never committed to this repository.
 
 ## Technical Architecture
 
+Kasetto pairs a Compose app with its own copy of LibretroDroid, which runs the libretro emulator cores.
+
 ```text
 Language:             Kotlin, C++ (emulator frontend)
 UI Framework:         Jetpack Compose (Material 3)
@@ -65,6 +65,7 @@ libretrodroid/  Kasetto's copy of LibretroDroid 0.14.0, the libretro frontend (G
 ```
 
 ### Tech Stack
+
 * **Kotlin** - Modern, concise, and safe programming language.
 * **Jetpack Compose** - Declarative UI toolkit for building native Android interfaces.
 * **Material 3** - Latest Material Design system for beautiful, accessible UIs.
@@ -119,20 +120,22 @@ Kasetto is free and open source software, licensed under the **GNU General Publi
 
 In short, you may use, study, modify and share the code. If you distribute a modified version, you must release its full source code under the same license and keep the copyright notices.
 
-
 ### Name and branding
 
 The license covers the code, not the brand. The **Kasetto** name, the **Yugen Tech** name, the logo and the app icon are **not** licensed under the GPL and remain all rights reserved.
 
 If you publish a fork, give it a different name, icon and application ID, and don't present it as an official Kasetto release. You're welcome to describe it as "based on Kasetto" and link back here. See [`NOTICE.md`](NOTICE.md) for details.
 
-### Third-party code
-
-The `libretrodroid/` module is [LibretroDroid](https://github.com/Swordfish90/LibretroDroid) by Filippo Scognamiglio, licensed under the GNU General Public License v3.0 (see [`libretrodroid/LICENSE`](libretrodroid/LICENSE)). The bundled emulator cores in `app/src/main/jniLibs/` come from the [libretro](https://www.libretro.com/) project and keep their own licenses.
-
 ### Contributing and licensing
 
 By submitting a pull request, you agree that your contribution is licensed under GPL-3.0-or-later.
+
+---
+
+## 🙏 Credits
+
+- [LibretroDroid](https://github.com/Swordfish90/LibretroDroid) by Filippo Scognamiglio, the emulator frontend in `libretrodroid/` (GPL-3.0, see [`libretrodroid/LICENSE`](libretrodroid/LICENSE))
+- Emulator cores from the [libretro](https://www.libretro.com/) project: FCEUmm, Snes9x, Genesis Plus GX, Gambatte, mGBA and PCSX ReARMed, each under its own license
 
 ---
 
