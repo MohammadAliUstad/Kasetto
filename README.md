@@ -4,10 +4,6 @@
 
 <p><i>A retro game player for Android: your own games, a beautiful library, and controls that feel right.</i></p>
 
-<br/>
-
-[Report Bug](https://github.com/MohammadAliUstad/Kasetto/issues) · [Request Feature](https://github.com/MohammadAliUstad/Kasetto/issues) · [Download Latest Release](https://github.com/MohammadAliUstad/Kasetto/releases)
-
 </div>
 
 ---
