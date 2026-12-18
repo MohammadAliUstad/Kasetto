@@ -457,22 +457,28 @@ void LibretroDroid::step() {
         frames = std::min(requestedFrames, 2u);
     }
 
-#ifndef NDEBUG
     auto stepStart = std::chrono::steady_clock::now();
-#endif
     size_t totalFrames = frames * frameSpeed;
+    bool softwareRendered = !Environment::getInstance().isUseHwAcceleration();
     bool useRunAhead = runAheadFrames > 0 && frameSpeed == 1 && !runAheadUnsupported &&
-        !Environment::getInstance().isUseHwAcceleration();
+        softwareRendered;
 
+    // Kasetto: only the last frame of a step is ever shown. The ones before it (fast-forward,
+    // catching up after a hitch) still make their sound, but the core is told not to draw them
+    // and nothing is uploaded to the GPU. Hardware-rendered cores draw them all, as before.
+    for (size_t i = 0; i + 1 < totalFrames; i++) {
+        if (softwareRendered) runHidden(AV_AUDIO);
+        else core->retro_run();
+    }
     if (useRunAhead) {
-        // Catch-up frames run normally; only the one that gets shown is run ahead
-        for (size_t i = 0; i + 1 < totalFrames; i++)
-            core->retro_run();
         runFrameAhead();
     } else {
-        for (size_t i = 0; i < totalFrames; i++)
-            core->retro_run();
+        core->retro_run();
     }
+
+    // Time spent emulating, without the wait for the next frame, for the performance hints
+    lastWorkNanos = std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - stepStart).count();
 
 #ifndef NDEBUG
     // Debug builds: how long emulating each frame takes, every ~5 seconds
@@ -529,38 +535,70 @@ void LibretroDroid::step() {
 // Called with coreLock held. The real frame runs with its picture hidden (its sound is kept), the
 // state is saved, the next frames run silently and the last one is shown, then the state goes
 // back. The game carries on from the real frame, but the screen is runAheadFrames ahead of it.
+//
+// Kasetto: each part tells the core what it may skip. Cores that read
+// RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE (Snes9x, Genesis Plus GX, mGBA, PCSX ReARMed...) skip
+// drawing the real frame, skip both drawing and sound synthesis for the frames in between, and
+// take the per-frame save state in their faster run-ahead form. The rest ignore it and simply do
+// the work, as before.
 void LibretroDroid::runFrameAhead() {
-    suppressVideo = true;
-    core->retro_run();
-    suppressVideo = false;
+    // The real frame: heard, not seen
+    runHidden(AV_AUDIO);
+
+    auto& environment = Environment::getInstance();
+    environment.setSavestateContext(RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE);
+    environment.setAudioVideoEnable(AV_AUDIO | AV_FAST_SAVESTATES);
 
     size_t size = core->retro_serialize_size();
+    bool saved = false;
     if (size == 0) {
         LOGE("Run-ahead disabled: the core can't save states");
-        runAheadUnsupported = true;
-        core->retro_run();
-        return;
+    } else {
+        runAheadState.resize(size);
+        saved = core->retro_serialize(runAheadState.data(), size);
+        if (!saved) LOGE("Run-ahead disabled: saving state failed");
     }
-    runAheadState.resize(size);
-    if (!core->retro_serialize(runAheadState.data(), size)) {
-        LOGE("Run-ahead disabled: saving state failed");
+    if (!saved) {
         runAheadUnsupported = true;
+        environment.setSavestateContext(RETRO_SAVESTATE_CONTEXT_NORMAL);
+        environment.setAudioVideoEnable(AV_VIDEO | AV_AUDIO);
+        // Show this frame the ordinary way so nothing is lost
+        core->retro_run();
         return;
     }
 
+    // Frames in between: neither seen nor heard
     suppressAudio = true;
     for (unsigned int i = 1; i < runAheadFrames; i++) {
-        suppressVideo = true;
-        core->retro_run();
+        runHidden(AV_HARD_DISABLE_AUDIO);
     }
-    suppressVideo = false;
+    // The frame that's shown: seen, not heard
+    environment.setAudioVideoEnable(AV_VIDEO | AV_HARD_DISABLE_AUDIO);
     core->retro_run();
     suppressAudio = false;
 
+    environment.setAudioVideoEnable(AV_AUDIO | AV_FAST_SAVESTATES);
     if (!core->retro_unserialize(runAheadState.data(), size)) {
         LOGE("Run-ahead disabled: loading state failed");
         runAheadUnsupported = true;
     }
+    environment.setSavestateContext(RETRO_SAVESTATE_CONTEXT_NORMAL);
+    environment.setAudioVideoEnable(AV_VIDEO | AV_AUDIO);
+}
+
+// One frame that isn't shown: the core is asked to produce only [avFlags], and whatever picture
+// it hands over anyway is dropped before it reaches the GPU.
+void LibretroDroid::runHidden(int avFlags) {
+    auto& environment = Environment::getInstance();
+    environment.setAudioVideoEnable(avFlags);
+    suppressVideo = true;
+    core->retro_run();
+    suppressVideo = false;
+    environment.setAudioVideoEnable(AV_VIDEO | AV_AUDIO);
+}
+
+int64_t LibretroDroid::getLastFrameWorkNanos() const {
+    return lastWorkNanos;
 }
 
 void LibretroDroid::setRunAheadFrames(unsigned int frames) {

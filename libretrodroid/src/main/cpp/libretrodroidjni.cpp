@@ -572,6 +572,13 @@ JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setRunAhea
     LibretroDroid::getInstance().setRunAheadFrames(frames < 0 ? 0 : frames);
 }
 
+JNIEXPORT jlong JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_getLastFrameWorkNanos(
+    JNIEnv* env,
+    jclass obj
+) {
+    return LibretroDroid::getInstance().getLastFrameWorkNanos();
+}
+
 JNIEXPORT void JNICALL Java_com_swordfish_libretrodroid_LibretroDroid_setAudioEnabled(
     JNIEnv* env,
     jclass obj,

@@ -55,6 +55,15 @@ public:
     void setEnableVirtualFileSystem(bool value);
     void setEnableMicrophone(bool value);
 
+    // Kasetto: what the core is asked to produce on the next retro_run(), as the RETRO_AV_ENABLE
+    // bits cores read through RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE (1 video, 2 audio,
+    // 4 fast savestates, 8 hard-disable audio). Frames nobody sees or hears skip that work.
+    void setAudioVideoEnable(int flags);
+
+    // Kasetto: why the next save state is taken (a retro_savestate_context), so cores can make
+    // run-ahead's per-frame states cheaper.
+    void setSavestateContext(int context);
+
 private:
     Environment() {}
 
@@ -127,6 +136,9 @@ private:
     unsigned language = RETRO_LANGUAGE_ENGLISH;
     bool useVirtualFileSystem = false;
     bool enableMicrophone = false;
+
+    int audioVideoEnable = 3;
+    int savestateContext = RETRO_SAVESTATE_CONTEXT_NORMAL;
 
     int pixelFormat = RETRO_PIXEL_FORMAT_RGB565;
     bool useHWAcceleration = false;

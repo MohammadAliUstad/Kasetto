@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- POP: 290–400ms -->
+    <objectAnimator
+        android:duration="110"
+        android:interpolator="@android:interpolator/decelerate_quad"
+        android:propertyName="scaleX"
+        android:startOffset="290"
+        android:valueFrom="1.0"
+        android:valueTo="1.38"
+        android:valueType="floatType" />
+    <objectAnimator
+        android:duration="110"
+        android:interpolator="@android:interpolator/decelerate_quad"
+        android:propertyName="scaleY"
+        android:startOffset="290"
+        android:valueFrom="1.0"
+        android:valueTo="1.38"
+        android:valueType="floatType" />
+
+    <!-- REBOUND: 400–500ms -->
+    <objectAnimator
+        android:duration="100"
+        android:interpolator="@android:interpolator/accelerate_decelerate"
+        android:propertyName="scaleX"
+        android:startOffset="400"
+        android:valueFrom="1.38"
+        android:valueTo="0.92"
+        android:valueType="floatType" />
+    <objectAnimator
+        android:duration="100"
+        android:interpolator="@android:interpolator/accelerate_decelerate"
+        android:propertyName="scaleY"
+        android:startOffset="400"
+        android:valueFrom="1.38"
+        android:valueTo="0.92"
+        android:valueType="floatType" />
+
+    <!-- SETTLE: 500–580ms -->
+    <objectAnimator
+        android:duration="80"
+        android:interpolator="@android:interpolator/accelerate_decelerate"
+        android:propertyName="scaleX"
+        android:startOffset="500"
+        android:valueFrom="0.92"
+        android:valueTo="1.0"
+        android:valueType="floatType" />
+    <objectAnimator
+        android:duration="80"
+        android:interpolator="@android:interpolator/accelerate_decelerate"
+        android:propertyName="scaleY"
+        android:startOffset="500"
+        android:valueFrom="0.92"
+        android:valueTo="1.0"
+        android:valueType="floatType" />
+</set>

@@ -3,6 +3,13 @@ cmake_minimum_required(VERSION 3.13.2)
 # now build app's shared lib
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++17 -Wall")
 
+# Kasetto: the frontend is optimised in every build, debug included. It runs every frame (pixel
+# upload, audio resampling, input), and debug builds are what gets played while testing, so an
+# unoptimised one made the measurements and the feel worse than a release would be. Debug builds
+# keep their symbols and their frame-time logging (NDEBUG stays unset).
+set(CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG} -O2")
+set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O2")
+
 add_definitions("-DVFS_FRONTEND -DHAVE_STRL")
 
 # Let's include oboe

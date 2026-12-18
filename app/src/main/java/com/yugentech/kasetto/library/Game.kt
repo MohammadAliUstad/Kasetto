@@ -11,8 +11,12 @@ sealed interface GameSource {
     /** A copy inside Kasetto's own storage (added one file at a time). */
     data class Local(val file: File) : GameSource
 
-    /** A file in a folder the user gave Kasetto access to; never copied or deleted. */
-    data class Document(val uri: Uri, val folderUri: Uri) : GameSource
+    /**
+     * A file in a folder the user gave Kasetto access to; never copied or deleted. [parentId] is
+     * the document id of the folder it's directly in, for finding the files that go with it
+     * (a disc's tracks, the other discs).
+     */
+    data class Document(val uri: Uri, val folderUri: Uri, val parentId: String? = null) : GameSource
 }
 
 /** One game in the library. */

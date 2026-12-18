@@ -38,6 +38,9 @@ android {
 }
 
 dependencies {
+    // Colours, type, tokens and motion, shared as a module as in Quill
+    implementation(project(":theme"))
+
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
 
@@ -47,8 +50,19 @@ dependencies {
     implementation(libs.compose.material.icons.extended)
     implementation(libs.coil.compose)
     implementation(libs.haze)
+    implementation(libs.backdrop)
+    implementation(libs.kyant.shapes)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
-    implementation(libs.libretrodroid)
+    // Quill's app architecture: Koin, Navigation Compose, DataStore and the splash screen
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.core.splashscreen)
+    implementation(libs.koin.android)
+    implementation(libs.koin.androidx.compose)
+    implementation(libs.timber)
+
+    implementation(project(":libretrodroid"))
 }

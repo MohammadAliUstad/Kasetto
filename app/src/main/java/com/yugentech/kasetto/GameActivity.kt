@@ -7,6 +7,7 @@ import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.InputDevice
@@ -19,8 +20,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,9 +36,21 @@ import androidx.lifecycle.lifecycleScope
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
 import com.yugentech.kasetto.game.Emulator
+import com.yugentech.kasetto.game.GameLaunch
 import com.yugentech.kasetto.game.GameMenu
 import com.yugentech.kasetto.game.GameMenuActions
 import com.yugentech.kasetto.game.GameMenuOverlay
+import com.yugentech.kasetto.game.ControlsTheme
+import com.yugentech.kasetto.settings.SettingsDataStore
+import org.koin.android.ext.android.inject
+import com.yugentech.kasetto.ui.components.NoticeHost
+import com.yugentech.kasetto.ui.components.NoticeState
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import com.yugentech.kasetto.game.GameSession
 import com.yugentech.kasetto.game.TouchControls
 import com.yugentech.kasetto.game.TouchMode
@@ -49,13 +60,16 @@ import com.yugentech.kasetto.input.RetroButton
 import com.yugentech.kasetto.input.connectedControllers
 import com.yugentech.kasetto.input.isGameController
 import com.yugentech.kasetto.input.physicalKeyName
+import com.yugentech.kasetto.library.GameLibrary
 import java.io.File
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Runs one game full screen. LibretroDroid's [GLRetroView] does the emulation, video and audio;
@@ -80,39 +94,76 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     private val menuStickY = mutableMapOf<Int, Int>()
     private var captureTimeout: Job? = null
 
+    // Discs in the game and which is in the drive (0-based), read once the core is running
+    override var discCount = 0
+        private set
+    override var currentDisc = 0
+        private set
+
+    // Time actually played (not paused, not in the background), credited to the library game
+    private var gameId: String? = null
+    private var runningSince = 0L
+    private var playedMs = 0L
+
     private var controllersConnected by mutableStateOf(false)
+
+    // Messages while the game runs, in the app's own style along the top (the controls are below)
+    private val notices = NoticeState()
     override var touchMode by mutableStateOf(TouchMode.AUTO)
         private set
+
+    // How the on-screen controls look, shared with Settings
+    private val settings: SettingsDataStore by inject()
+    private var controlsTheme by mutableStateOf(ControlsTheme.Default)
+
+    override val controlsThemeLabel: String
+        get() = controlsTheme.label
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val romPath = intent.getStringExtra(EXTRA_ROM_PATH)
-        val rom = romPath?.let(::File)?.takeIf { it.exists() }
-        if (rom == null) {
+        val launch = GameLaunch.from(intent)
+        if (launch == null) {
             Toast.makeText(this, "Game file not found", Toast.LENGTH_LONG).show()
             finish()
             return
         }
-        system = GameSystem.of(rom) ?: run {
-            Toast.makeText(this, "Kasetto can't play .${rom.extension} files", Toast.LENGTH_LONG)
-                .show()
-            finish()
-            return
-        }
+        system = launch.system
+        gameId = launch.gameId
+        // Disc games: the files the core opens by name, straight from the user's folder
+        val virtualFiles =
+            if (launch.path == null) {
+                runCatching { launch.openVirtualFiles(this) }
+                    .onFailure { Log.e(TAG, "Couldn't open ${launch.saveName}", it) }
+                    .getOrNull()
+                    ?: run {
+                        Toast.makeText(this, "Couldn't open the game's files", Toast.LENGTH_LONG)
+                            .show()
+                        finish()
+                        return
+                    }
+            } else {
+                emptyList()
+            }
 
         hideSystemBars()
         pinRefreshRate()
-        session = GameSession(this, system, rom, lifecycleScope)
+        session = GameSession(this, system, launch.saveName, lifecycleScope)
         profiles = ControllerProfiles(this)
         menu = GameMenu(this, system)
         touchMode = TouchMode.entries[prefs().getInt(KEY_TOUCH_MODE, TouchMode.AUTO.ordinal)]
+        lifecycleScope.launch {
+            settings.controlsTheme.collect {
+                controlsTheme = it
+                menu.refresh()
+            }
+        }
 
         val data =
             GLRetroViewData(this).apply {
                 // Loaded by name from the app's native library folder (src/main/jniLibs)
                 coreFilePath = system.coreLibrary
-                gameFilePath = rom.absolutePath
+                if (launch.path != null) gameFilePath = launch.path else gameVirtualFiles = virtualFiles
                 systemDirectory = RomLibrary.systemDir(this@GameActivity).absolutePath
                 savesDirectory = RomLibrary.savesDir(this@GameActivity).absolutePath
                 shader = session.filter.shader
@@ -153,9 +204,20 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                                     emulator = emulator,
                                     system = system,
                                     onMenu = { openMenu() },
+                                    onFastForward = session::setFastForwardHeld,
+                                    onRewind = session::setRewindHeld,
+                                    theme = controlsTheme,
                                 )
                             }
                             GameMenuOverlay(menu)
+                            NoticeHost(
+                                state = notices,
+                                fromTop = true,
+                                modifier =
+                                    Modifier.align(Alignment.TopCenter)
+                                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                                        .padding(top = 12.dp),
+                            )
                         }
                     }
                 }
@@ -202,25 +264,57 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         // Once the core is running: pick up where the player left off last time
         lifecycleScope.launch {
             retroView.getGLRetroEvents().filterIsInstance<GLRetroView.GLRetroEvents.FrameRendered>().first()
+            // Plug in the console's own pad (the PlayStation's DualShock), between frames
+            system.controllerType?.let { type ->
+                retroView.queueEvent {
+                    repeat(CONTROLLER_PORTS) { port -> retroView.setControllerType(port, type) }
+                }
+            }
+            if (system.usesDiscs) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        discCount = retroView.getAvailableDisks()
+                        currentDisc = retroView.getCurrentDisk()
+                    }
+                }
+            }
             if (session.onFirstFrame()) {
-                Toast.makeText(this@GameActivity, "Picked up where you left off", Toast.LENGTH_SHORT)
-                    .show()
+                notices.show("Picked up where you left off")
             }
         }
 
         lifecycleScope.launch {
             retroView.getGLRetroErrors().collect { code ->
-                Log.e(TAG, "LibretroDroid error $code for $romPath")
+                Log.e(TAG, "LibretroDroid error $code for ${launch.saveName}")
                 Toast.makeText(this@GameActivity, errorMessage(code), Toast.LENGTH_LONG).show()
                 finish()
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::menu.isInitialized && !menu.isOpen) startPlayClock()
+    }
+
     override fun onStop() {
-        // Before the core shuts down; also covers quitting from the menu
-        if (::session.isInitialized) session.saveOnExit()
+        // The game's own in-game save (battery save), before the core shuts down. The pick-up
+        // state is only written by "Save and exit".
+        if (::session.isInitialized) session.flushSram()
+        stopPlayClock()
+        gameId?.let { GameLibrary.get(this).recordPlay(it, playedMs) }
+        playedMs = 0
         super.onStop()
+    }
+
+    private fun startPlayClock() {
+        if (runningSince == 0L) runningSince = SystemClock.elapsedRealtime()
+    }
+
+    private fun stopPlayClock() {
+        if (runningSince == 0L) return
+        playedMs += SystemClock.elapsedRealtime() - runningSince
+        runningSince = 0L
     }
 
     override fun onDestroy() {
@@ -296,9 +390,8 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         val port = slots.portFor(device) ?: return true
         val button = profiles.mappingFor(device.descriptor)[keyCode]
         when {
-            // None of the consoles have L2/R2, so they're rewind and fast-forward
-            button == RetroButton.L2 && !systemHas(button) -> session.setRewindHeld(isDown)
-            button == RetroButton.R2 && !systemHas(button) -> session.setFastForwardHeld(isDown)
+            button == RetroButton.L2 || button == RetroButton.R2 ->
+                trigger(device, port, button, isDown)
             button != null -> emulator.press(port, button, isDown)
             // A controller Back button that isn't mapped to anything opens the menu
             isDown && keyCode == KeyEvent.KEYCODE_BACK -> openMenu()
@@ -320,17 +413,12 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
         val stickX = event.getAxisValue(MotionEvent.AXIS_X)
         val stickY = event.getAxisValue(MotionEvent.AXIS_Y)
-        // The D-pad, from the hat switch, or from the left stick when the hat is centred:
-        // NES games only know the D-pad, so the stick drives it too
-        val x =
-            event.getAxisValue(MotionEvent.AXIS_HAT_X).roundToInt().takeIf { it != 0 }
-                ?: digital(stickX)
-        val y =
-            event.getAxisValue(MotionEvent.AXIS_HAT_Y).roundToInt().takeIf { it != 0 }
-                ?: digital(stickY)
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X).roundToInt()
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y).roundToInt()
 
         if (menu.capture != null) return true
         if (menu.isOpen) {
+            val y = hatY.takeIf { it != 0 } ?: digital(stickY)
             val last = menuStickY[device.id] ?: 0
             if (y != last && y != 0) menu.move(y)
             menuStickY[device.id] = y
@@ -339,23 +427,66 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
         val port = slots.portFor(device) ?: return true
         // Analog triggers, on controllers that report them as axes rather than buttons
-        if (device.getMotionRange(MotionEvent.AXIS_LTRIGGER) != null) {
-            session.setRewindHeld(event.getAxisValue(MotionEvent.AXIS_LTRIGGER) > STICK_THRESHOLD)
-        }
-        if (device.getMotionRange(MotionEvent.AXIS_RTRIGGER) != null) {
-            session.setFastForwardHeld(event.getAxisValue(MotionEvent.AXIS_RTRIGGER) > STICK_THRESHOLD)
-        }
+        axisTrigger(device, port, MotionEvent.AXIS_LTRIGGER, RetroButton.L2, event)
+        axisTrigger(device, port, MotionEvent.AXIS_RTRIGGER, RetroButton.R2, event)
+
+        // The D-pad, from the hat switch. On consoles without analog sticks the left stick drives
+        // it too (when the hat is centred), since their games only know the D-pad. A DualShock
+        // keeps its stick separate, as on the real pad.
+        val stickIsDpad = system.controllerType == null
+        val x = hatX.takeIf { it != 0 } ?: if (stickIsDpad) digital(stickX) else 0
+        val y = hatY.takeIf { it != 0 } ?: if (stickIsDpad) digital(stickY) else 0
         emulator.dpad(port, x.toFloat(), y.toFloat())
-        emulator.leftStick(port, stickX, stickY)
-        emulator.rightStick(
-            port,
-            event.getAxisValue(MotionEvent.AXIS_Z),
-            event.getAxisValue(MotionEvent.AXIS_RZ),
-        )
+        // Only consoles with analog sticks (the DualShock) get the sticks themselves
+        if (!stickIsDpad) {
+            emulator.leftStick(port, stickX, stickY)
+            emulator.rightStick(
+                port,
+                event.getAxisValue(MotionEvent.AXIS_Z),
+                event.getAxisValue(MotionEvent.AXIS_RZ),
+            )
+        }
         return true
     }
 
-    private fun systemHas(button: RetroButton) = system.buttons.any { it.retro == button }
+    /**
+     * L2 and R2. Consoles without them use them as rewind and fast-forward. On consoles whose
+     * games use them (PlayStation) they go to the game, and Select + L2/R2 is rewind and
+     * fast-forward instead.
+     */
+    private fun trigger(device: InputDevice, port: Int, button: RetroButton, down: Boolean) {
+        if (!down) {
+            // Let go of whichever the press started
+            setTriggerHotkey(button, false)
+            emulator.press(port, button, false)
+            return
+        }
+        val selectHeld = KeyEvent.KEYCODE_BUTTON_SELECT in heldKeys[device.id].orEmpty()
+        if (!system.usesL2R2 || selectHeld) setTriggerHotkey(button, true)
+        else emulator.press(port, button, true)
+    }
+
+    private fun setTriggerHotkey(button: RetroButton, held: Boolean) {
+        if (button == RetroButton.L2) session.setRewindHeld(held) else session.setFastForwardHeld(held)
+    }
+
+    // Last analog trigger state per controller and axis, so only changes count as presses
+    private val triggerDown = mutableMapOf<Pair<Int, Int>, Boolean>()
+
+    private fun axisTrigger(
+        device: InputDevice,
+        port: Int,
+        axis: Int,
+        button: RetroButton,
+        event: MotionEvent,
+    ) {
+        if (device.getMotionRange(axis) == null) return
+        val down = event.getAxisValue(axis) > STICK_THRESHOLD
+        val key = device.id to axis
+        if (triggerDown[key] == down) return
+        triggerDown[key] = down
+        trigger(device, port, button, down)
+    }
 
     private fun digital(axis: Float): Int =
         when {
@@ -373,7 +504,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         val port = slots.seat(device)
         controllersConnected = true
         val who = port?.let { "Player ${it + 1}" } ?: "spectator (4 players already)"
-        Toast.makeText(this, "${device.name} connected as $who", Toast.LENGTH_SHORT).show()
+        notices.show("${device.name} connected as $who")
         menu.refresh()
     }
 
@@ -401,6 +532,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         session.setRewindHeld(false)
         session.setFastForwardHeld(false)
         session.isRunning = false
+        stopPlayClock()
         emulator.pause()
         menu.open(notice)
     }
@@ -409,6 +541,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         captureTimeout?.cancel()
         menu.close()
         session.isRunning = true
+        startPlayClock()
         emulator.resume()
     }
 
@@ -418,6 +551,33 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     }
 
     override fun quit() = finish()
+
+    override fun saveAndExit() {
+        lifecycleScope.launch {
+            if (session.saveResumeState()) finish()
+            else menu.showNotice("Couldn't save, so the game is still open")
+        }
+    }
+
+    override fun changeDisc(index: Int) {
+        lifecycleScope.launch {
+            val changed =
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                            retroView.changeDisk(index)
+                            retroView.getCurrentDisk()
+                        }
+                        .onFailure { Log.e(TAG, "Couldn't change to disc ${index + 1}", it) }
+                        .getOrNull()
+                }
+            if (changed == index) {
+                currentDisc = index
+                resume()
+            } else {
+                menu.showNotice("Couldn't change to disc ${index + 1}")
+            }
+        }
+    }
 
     override fun controllers(): List<InputDevice> = connectedControllers()
 
@@ -436,6 +596,12 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     override fun cycleTouchMode() {
         touchMode = touchMode.next()
         prefs().edit { putInt(KEY_TOUCH_MODE, touchMode.ordinal) }
+    }
+
+    override fun cycleControlsTheme() {
+        val next = ControlsTheme.entries[(controlsTheme.ordinal + 1) % ControlsTheme.entries.size]
+        controlsTheme = next
+        lifecycleScope.launch { settings.setControlsTheme(next) }
     }
 
     override fun saveState(slot: Int) {
@@ -462,6 +628,16 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         get() = session.filter.label
 
     override fun cycleFilter() = session.cycleFilter()
+
+    override val runAheadLabel: String
+        get() =
+            when (session.runAhead) {
+                0 -> "Off"
+                1 -> "1 frame"
+                else -> "${session.runAhead} frames"
+            }
+
+    override fun cycleRunAhead() = session.cycleRunAhead()
 
     override val rewindEnabled: Boolean
         get() = session.isRewindEnabled
@@ -522,6 +698,8 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         private const val KEY_TOUCH_MODE = "touch_mode"
         private const val STICK_THRESHOLD = 0.5f
         private const val CAPTURE_TIMEOUT_MS = 8_000L
+        // Ports that get the console's own pad type (two, as on the consoles themselves)
+        private const val CONTROLLER_PORTS = 2
 
         private val DPAD_KEYS =
             setOf(
@@ -532,6 +710,10 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 KeyEvent.KEYCODE_DPAD_CENTER,
             )
 
+        fun intent(context: Context, launch: GameLaunch): Intent =
+            launch.writeTo(Intent(context, GameActivity::class.java))
+
+        /** A single game file on disk (also how debug builds start a game from adb). */
         fun intent(context: Context, rom: File): Intent =
             Intent(context, GameActivity::class.java).putExtra(EXTRA_ROM_PATH, rom.absolutePath)
     }

@@ -1,190 +1,130 @@
 package com.yugentech.kasetto
 
+import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
-import android.widget.Toast
+import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.runtime.Composable
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yugentech.kasetto.navigation.host.AppNavHost
+import com.yugentech.kasetto.theme.viewmodel.ThemeViewModel
+import com.yugentech.theme.KasettoTheme
+import com.yugentech.theme.ThemeRevealHost
+import com.yugentech.theme.builder.isDarkTheme
 import java.io.File
-import kotlinx.coroutines.launch
+import org.koin.androidx.viewmodel.ext.android.viewModel
 
+/**
+ * The one activity for the library, built as Quill's MainActivity: the splash, edge to edge with
+ * bars that follow the app's mode, then the theme, the theme reveal and every screen's NavHost.
+ * The game screen is its own activity (GameActivity).
+ */
 class MainActivity : ComponentActivity() {
 
+    private val themeViewModel: ThemeViewModel by viewModel()
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        // On launch, hold the splash until the saved look is read (so the first frame is in the
+        // right colours) and long enough for the cartridge to seat. Not on a rotation or restore.
+        if (savedInstanceState == null) {
+            val shownAt = SystemClock.elapsedRealtime()
+            splashScreen.setKeepOnScreenCondition {
+                !themeViewModel.isLoaded.value ||
+                    SystemClock.elapsedRealtime() - shownAt < SPLASH_MIN_MS
+            }
+            launchDebugRom(intent)
+        }
+
         enableEdgeToEdge()
 
-        // Debug only: `adb shell am start -n <app>/com.yugentech.kasetto.MainActivity --es rom
-        // <file name in roms/>` jumps straight into a game, so it can be tested without the picker.
-        if (BuildConfig.DEBUG && savedInstanceState == null) {
-            intent.getStringExtra("rom")?.let { name ->
-                val rom = File(RomLibrary.romsDir(this), name)
-                if (rom.exists()) startActivity(GameActivity.intent(this, rom))
-            }
-        }
-
         setContent {
-            MaterialTheme(colorScheme = dynamicDarkColorScheme(this)) { LibraryScreen() }
-        }
-    }
-}
+            val themeConfiguration by themeViewModel.themeConfiguration.collectAsStateWithLifecycle()
+            val hapticsEnabled by themeViewModel.hapticsEnabled.collectAsStateWithLifecycle()
+            val darkTheme = isDarkTheme(themeConfiguration)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
-@Composable
-private fun LibraryScreen() {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var games by remember { mutableStateOf(RomLibrary.list(context)) }
-    var gameToRemove by remember { mutableStateOf<File?>(null) }
-
-    // Refresh whenever we come back, e.g. from a game
-    LifecycleResumeEffect(Unit) {
-        games = RomLibrary.list(context)
-        onPauseOrDispose {}
-    }
-
-    // NES files have no registered MIME type, so accept any file and check the extension
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null) return@rememberLauncherForActivityResult
-            scope.launch {
-                when (val result = RomLibrary.import(context, uri)) {
-                    is RomLibrary.ImportResult.Added -> {
-                        games = RomLibrary.list(context)
-                        context.startActivity(GameActivity.intent(context, result.file))
-                    }
-                    is RomLibrary.ImportResult.Unsupported ->
-                        Toast.makeText(
-                                context,
-                                "${result.fileName} isn't a game Kasetto can play " +
-                                    "(NES: .nes .fds .unf, GBA: .gba)",
-                                Toast.LENGTH_LONG,
-                            )
-                            .show()
-                    is RomLibrary.ImportResult.Failed ->
-                        Toast.makeText(
-                                context,
-                                "Couldn't add the game: ${result.error.message}",
-                                Toast.LENGTH_LONG,
-                            )
-                            .show()
-                }
+            // The bars' icons follow the app's mode, not the phone's
+            DisposableEffect(darkTheme) {
+                val bars =
+                    if (darkTheme) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                onDispose {}
             }
-        }
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("Kasetto") }) },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-                Text("Add game")
-            }
-        },
-    ) { padding ->
-        if (games.isEmpty()) {
-            Box(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text =
-                        "No games yet.\nAdd an NES (.nes) or GBA (.gba) game " +
-                            "dumped from your own cartridge.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding =
-                    PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = padding.calculateTopPadding() + 8.dp,
-                        bottom = padding.calculateBottomPadding() + 96.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(games, key = { it.name }) { game ->
-                    Card(
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {
-                                        context.startActivity(GameActivity.intent(context, game))
-                                    },
-                                    onLongClick = { gameToRemove = game },
-                                )
+            KasettoTheme(themeConfiguration = themeConfiguration, hapticsEnabled = hapticsEnabled) {
+                ThemeRevealHost {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = game.nameWithoutExtension,
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                text = GameSystem.of(game)?.label.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        AppNavHost(themeViewModel = themeViewModel)
                     }
                 }
             }
         }
     }
 
-    gameToRemove?.let { game ->
-        AlertDialog(
-            onDismissRequest = { gameToRemove = null },
-            title = { Text("Remove ${game.nameWithoutExtension}?") },
-            text = { Text("This removes Kasetto's copy. The original file isn't touched.") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        RomLibrary.delete(game)
-                        games = RomLibrary.list(context)
-                        gameToRemove = null
-                    }
-                ) {
-                    Text("Remove")
-                }
-            },
-            dismissButton = { TextButton(onClick = { gameToRemove = null }) { Text("Cancel") } },
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        launchDebugRom(intent)
+    }
+
+    /**
+     * Debug only: `adb shell am start -n <app>/com.yugentech.kasetto.MainActivity --es rom <file
+     * name in roms/>` jumps straight into a game, so it can be tested without the picker. Handled
+     * on a fresh start and when the library is already open.
+     */
+    private fun launchDebugRom(intent: Intent?) {
+        if (!BuildConfig.DEBUG) return
+        intent?.getStringExtra("rom")?.let { name ->
+            val rom = File(RomLibrary.romsDir(this), name)
+            if (rom.exists()) startActivity(GameActivity.intent(this, rom))
+        }
+    }
+
+    /**
+     * The library is driven with a gamepad too. Compose clicks the focused item on DPAD_CENTER but
+     * not reliably on the gamepad's A, so A and START act as DPAD_CENTER and B as Back.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val mapped =
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BUTTON_A,
+                KeyEvent.KEYCODE_BUTTON_START -> KeyEvent.KEYCODE_DPAD_CENTER
+                KeyEvent.KEYCODE_BUTTON_B -> KeyEvent.KEYCODE_BACK
+                else -> return super.dispatchKeyEvent(event)
+            }
+        return super.dispatchKeyEvent(
+            KeyEvent(
+                event.downTime,
+                event.eventTime,
+                event.action,
+                mapped,
+                event.repeatCount,
+                event.metaState,
+                event.deviceId,
+                event.scanCode,
+                event.flags,
+                event.source,
+            )
         )
+    }
+
+    private companion object {
+        const val SPLASH_MIN_MS = 1000L
     }
 }

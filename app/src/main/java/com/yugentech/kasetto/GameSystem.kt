@@ -34,6 +34,15 @@ enum class GameSystem(
     val hasSelect: Boolean = true,
     /** The system's folder name on the libretro thumbnail server, for box art. */
     val thumbnailFolder: String,
+    /** The libretro device type to plug into each controller port, or null for the default pad. */
+    val controllerType: Int? = null,
+    /** Run-ahead frames until the player picks otherwise; heavier consoles start with it off. */
+    val defaultRunAhead: Int = 1,
+    /**
+     * Games are disc images, possibly several files each (a .cue and its .bin tracks, or one image
+     * per disc), read in place rather than copied.
+     */
+    val usesDiscs: Boolean = false,
 ) {
     NES(
         label = "NES",
@@ -134,7 +143,41 @@ enum class GameSystem(
         faceLayout = FaceLayout.TWO,
         shoulderButtons = listOf(SystemButton("L", RetroButton.L), SystemButton("R", RetroButton.R)),
         thumbnailFolder = "Nintendo - Game Boy Advance",
+    ),
+    PS1(
+        label = "PlayStation",
+        title = "Sony PlayStation",
+        // .bin isn't listed: those are the tracks a .cue points to, never a game on their own
+        extensions = setOf("cue", "chd", "pbp", "m3u", "iso"),
+        coreLibrary = "libpcsx_rearmed_libretro_android.so",
+        // Diamond order: left (Square), bottom (Cross), top (Triangle), right (Circle). The core
+        // reads them from RetroPad Y, B, X and A, the same positions.
+        faceButtons =
+            listOf(
+                SystemButton("□", RetroButton.Y),
+                SystemButton("✕", RetroButton.B),
+                SystemButton("△", RetroButton.X),
+                SystemButton("○", RetroButton.A),
+            ),
+        faceLayout = FaceLayout.DIAMOND,
+        shoulderButtons = listOf(SystemButton("L1", RetroButton.L), SystemButton("R1", RetroButton.R)),
+        controllerButtons =
+            listOf(
+                SystemButton("L2", RetroButton.L2),
+                SystemButton("R2", RetroButton.R2),
+                SystemButton("L3", RetroButton.L3),
+                SystemButton("R3", RetroButton.R3),
+            ),
+        thumbnailFolder = "Sony - PlayStation",
+        // DualShock, so both sticks work (RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_ANALOG, 1))
+        controllerType = (2 shl 8) or 5,
+        defaultRunAhead = 0,
+        usesDiscs = true,
     );
+
+    /** Whether the game reads L2 and R2 itself (otherwise they're rewind and fast-forward). */
+    val usesL2R2: Boolean
+        get() = buttons.any { it.retro == RetroButton.L2 || it.retro == RetroButton.R2 }
 
     /** Start, and Select when the console has one. */
     val menuButtons: List<SystemButton>

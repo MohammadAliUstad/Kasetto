@@ -161,7 +161,21 @@ protected:
     static uintptr_t callback_get_current_framebuffer();
     static void callback_retro_set_input_poll();
 
+public:
+    // Kasetto: how long the last step spent emulating and drawing, without waiting for the next
+    // frame. Read on the emulation thread after step(), to report to Android's performance hints.
+    int64_t getLastFrameWorkNanos() const;
+
 private:
+    // RETRO_AV_ENABLE bits for RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE
+    static constexpr int AV_VIDEO = 1;
+    static constexpr int AV_AUDIO = 2;
+    static constexpr int AV_FAST_SAVESTATES = 4;
+    static constexpr int AV_HARD_DISABLE_AUDIO = 8;
+
+    void runHidden(int avFlags);
+    int64_t lastWorkNanos = 0;
+
     unsigned int frameSpeed = 1;
     bool audioEnabled = true;
 

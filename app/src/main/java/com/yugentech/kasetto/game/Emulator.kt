@@ -34,14 +34,27 @@ class Emulator(private val view: GLRetroView) {
         view.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, x, y, port)
     }
 
+    // Last stick positions sent, per player: x and y for the left stick, then the right. A pad
+    // reports every axis in each motion event, so most events leave a stick where it was, and
+    // each send is a hop onto the emulation thread.
+    private val sticks = Array(MAX_PLAYERS) { FloatArray(4) }
+
     fun leftStick(port: Int, x: Float, y: Float) {
-        if (port !in 0 until MAX_PLAYERS) return
+        if (port !in 0 until MAX_PLAYERS || !stickMoved(port, 0, x, y)) return
         view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, x, y, port)
     }
 
     fun rightStick(port: Int, x: Float, y: Float) {
-        if (port !in 0 until MAX_PLAYERS) return
+        if (port !in 0 until MAX_PLAYERS || !stickMoved(port, 2, x, y)) return
         view.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, x, y, port)
+    }
+
+    private fun stickMoved(port: Int, offset: Int, x: Float, y: Float): Boolean {
+        val last = sticks[port]
+        if (last[offset] == x && last[offset + 1] == y) return false
+        last[offset] = x
+        last[offset + 1] = y
+        return true
     }
 
     fun releaseAll(port: Int) {

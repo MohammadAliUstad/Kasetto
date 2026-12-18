@@ -31,3 +31,10 @@ build/
 *.zip
 *.state*
 *.srm
+*.cue
+*.chd
+*.pbp
+*.m3u
+*.iso
+*.bin
+*.img

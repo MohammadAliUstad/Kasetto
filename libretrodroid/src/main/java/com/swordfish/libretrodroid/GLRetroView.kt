@@ -17,8 +17,10 @@
 
 package com.swordfish.libretrodroid
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.graphics.PointF
 import android.graphics.RectF
 import android.opengl.GLSurfaceView
@@ -93,6 +95,9 @@ class GLRetroView(
 
     private var lifecycle: Lifecycle? = null
 
+    // Kasetto: the emulation thread's performance hint session, made on that thread
+    @Volatile private var frameHints: FrameHints? = null
+
     init {
         openGLESVersion = getGLESVersion(context)
         preserveEGLContextOnPause = true
@@ -125,14 +130,25 @@ class GLRetroView(
 
     @OnLifecycleEvent(Lifecycle.Event.ON_DESTROY)
     fun onDestroy() = catchExceptions {
+        frameHints?.close()
+        frameHints = null
         LibretroDroid.destroy()
         lifecycle = null
     }
 
     private fun getDeviceLanguage() = Locale.getDefault().language
 
+    /**
+     * Kasetto: the refresh rate the screen will run at. When the activity has asked for a display
+     * mode (Kasetto pins 60 Hz), that mode's rate: the switch happens a moment later, and reading
+     * the current rate meanwhile could give 120 Hz, which turns off vsync pacing for the session.
+     */
+    @Suppress("DEPRECATION")
     private fun getDefaultRefreshRate(): Float {
-        return (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
+        val display = (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
+        val requestedMode = (context as? Activity)?.window?.attributes?.preferredDisplayModeId ?: 0
+        return display.supportedModes.firstOrNull { it.modeId == requestedMode }?.refreshRate
+            ?: display.refreshRate
     }
 
     fun sendKeyEvent(action: Int, keyCode: Int, port: Int = 0) {
@@ -325,11 +341,18 @@ class GLRetroView(
     }
 
     inner class Renderer : GLSurfaceView.Renderer {
+        // Kasetto: FrameRendered is sent once, for the first frame. It used to start a coroutine
+        // on the main thread every frame, 60 a second, for an event only the first of is read.
+        private var firstFrameSent = false
+
         override fun onDrawFrame(gl: GL10) = catchExceptions {
             if (isEmulationReady) {
                 LibretroDroid.step(this@GLRetroView)
-                lifecycle?.coroutineScope?.launch {
-                    retroGLEventsSubject.emit(GLRetroEvents.FrameRendered)
+                frameHints?.report(LibretroDroid.getLastFrameWorkNanos())
+                if (!firstFrameSent) {
+                    firstFrameSent = true
+                    // Replayed to late collectors, so this never needs to wait
+                    retroGLEventsSubject.tryEmit(GLRetroEvents.FrameRendered)
                 }
             }
         }
@@ -342,6 +365,12 @@ class GLRetroView(
 
         override fun onSurfaceCreated(gl: GL10, config: EGLConfig) = catchExceptions {
             Thread.currentThread().priority = Thread.MAX_PRIORITY
+            // Kasetto: tell Android how long each frame's work takes on this thread, so it raises
+            // the CPU's clock before frames run late rather than after (Android 12 and up)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                frameHints?.close()
+                frameHints = FrameHints.create(context, getDefaultRefreshRate())
+            }
             initializeCore()
             lifecycle?.coroutineScope?.launch {
                 retroGLEventsSubject.emit(GLRetroEvents.SurfaceCreated)

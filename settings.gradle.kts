@@ -25,9 +25,10 @@ dependencyResolutionManagement {
             }
         }
         mavenCentral()
-        // LibretroDroid (the libretro frontend library) is only published on JitPack
-        maven("https://jitpack.io") { mavenContent { includeGroup("com.github.Swordfish90") } }
     }
 }
 
 include(":app")
+include(":theme")
+// Kasetto's copy of the LibretroDroid emulator frontend
+include(":libretrodroid")

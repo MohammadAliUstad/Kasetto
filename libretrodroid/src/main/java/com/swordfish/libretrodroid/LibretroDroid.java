@@ -114,6 +114,9 @@ public class LibretroDroid {
 
     // Kasetto: frames to run ahead to hide input lag (0 = off)
     public static native void setRunAheadFrames(int frames);
+
+    // Kasetto: nanoseconds the last step() spent working, without its wait for the next frame
+    public static native long getLastFrameWorkNanos();
     public static native void setAudioEnabled(boolean enabled);
     public static native void setShaderConfig(GLRetroShader shader);
     public static native void setViewport(float x, float y, float width, float height);

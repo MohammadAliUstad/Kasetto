@@ -39,10 +39,11 @@ enum class ScreenFilter(val label: String, val shader: ShaderConfig) {
 class GameSession(
     context: Context,
     private val system: GameSystem,
-    rom: File,
+    /** Names this game's saves and states, e.g. "Super Metroid (Japan, USA) (En,Ja)". */
+    saveName: String,
     private val scope: CoroutineScope,
 ) {
-    private val baseName = rom.nameWithoutExtension
+    private val baseName = saveName
     private val savesDir = File(context.filesDir, "saves/${system.name}").apply { mkdirs() }
     private val statesDir = File(context.filesDir, "states/${system.name}").apply { mkdirs() }
     private val sramFile = File(savesDir, "$baseName.srm")
@@ -69,15 +70,15 @@ class GameSession(
         sramFile.takeIf { it.exists() }?.readBytes()?.also { lastSram = it }
 
     /**
-     * Called on the first frame. Picks up from the automatic save if there is one, and starts the
-     * background jobs. Returns true when it resumed.
+     * Called on the first frame. Picks up from the last "Save and exit" if there is one, and
+     * starts the background jobs. Returns true when it resumed.
      */
     suspend fun onFirstFrame(): Boolean {
         isReady = true
         applySettings()
         startSramAutosave()
         startRewindCapture()
-        return autoStateFile().takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
+        return resumeStateFile().takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
     }
 
     // region Battery saves
@@ -116,15 +117,11 @@ class GameSession(
         slotFile(slot).takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
 
     /**
-     * Saves the battery save and a state to resume from next time. Blocks until done, so it can
-     * run while the screen is closing, before the core shuts down.
+     * "Save and exit": a state the game picks up from the next time it starts. Only ever written
+     * when the player asks; leaving the game any other way doesn't touch it, so it stays at the
+     * last "Save and exit".
      */
-    fun saveOnExit() {
-        if (!isReady) return
-        flushSram()
-        runCatching { view.serializeState().takeIf { it.isNotEmpty() }?.let { writeAtomically(autoStateFile(), it) } }
-            .onFailure { Log.e(TAG, "Couldn't save the resume state", it) }
-    }
+    suspend fun saveResumeState(): Boolean = saveStateFile(resumeStateFile())
 
     private suspend fun saveStateFile(file: File): Boolean =
         withContext(Dispatchers.IO) {
@@ -149,7 +146,7 @@ class GameSession(
 
     private fun slotFile(slot: Int) = File(statesDir, "$baseName.state$slot")
 
-    private fun autoStateFile() = File(statesDir, "$baseName.auto.state")
+    private fun resumeStateFile() = File(statesDir, "$baseName.auto.state")
 
     // endregion
 
@@ -214,8 +211,11 @@ class GameSession(
 
     private fun startRewindCapture() {
         scope.launch(Dispatchers.IO) {
+            // Snapshots of big states (PlayStation's are megabytes) are taken less often: each
+            // one costs the core thread a copy and this one a compression
+            var interval = REWIND_CAPTURE_MS
             while (isActive) {
-                delay(REWIND_CAPTURE_MS)
+                delay(interval)
                 if (!isRewindEnabled || rewindHeld || !isRunning) continue
                 // Taken between frames on the core's thread; only the snapshot itself is done
                 // there, compressing happens here
@@ -226,6 +226,7 @@ class GameSession(
                     snapshot.complete(state.getOrNull()?.let { it to System.nanoTime() - start })
                 }
                 val (state, coreNanos) = snapshot.await() ?: continue
+                interval = if (state.size > BIG_STATE_BYTES) REWIND_CAPTURE_BIG_MS else REWIND_CAPTURE_MS
                 val compressStart = System.nanoTime()
                 rewind.push(state)
                 if (BuildConfig.DEBUG && ++captures % 25 == 0) {
@@ -239,6 +240,26 @@ class GameSession(
             }
         }
     }
+
+    // endregion
+
+    // region Run-ahead
+
+    /**
+     * Frames run ahead to hide the game's own input lag: off, 1 or 2, per console. One frame
+     * removes the lag most games have; more only helps games that react slowly by design.
+     */
+    var runAhead: Int =
+        prefs.getInt(runAheadKey(), system.defaultRunAhead).coerceIn(0, MAX_RUN_AHEAD)
+        private set
+
+    fun cycleRunAhead() {
+        runAhead = (runAhead + 1) % (MAX_RUN_AHEAD + 1)
+        prefs.edit { putInt(runAheadKey(), runAhead) }
+        view.runAheadFrames = runAhead
+    }
+
+    private fun runAheadKey() = "run_ahead_${system.name}"
 
     // endregion
 
@@ -262,6 +283,7 @@ class GameSession(
 
     private fun applySettings() {
         view.shader = filter.shader
+        view.runAheadFrames = runAhead
         applySpeed()
     }
 
@@ -279,8 +301,11 @@ class GameSession(
         private const val KEY_REWIND = "rewind_enabled"
         private const val SRAM_INTERVAL_MS = 10_000L
         private const val MAX_SPEED = 4
+        private const val MAX_RUN_AHEAD = 2
         private const val HOLD_SPEED = 3
         private const val REWIND_CAPTURE_MS = 200L
+        private const val REWIND_CAPTURE_BIG_MS = 500L
+        private const val BIG_STATE_BYTES = 1024 * 1024
         private const val REWIND_PLAYBACK_MS = 66L
         // Compressed snapshots, so this holds roughly a minute even for GBA and SNES
         private const val REWIND_MAX_BYTES = 48L * 1024 * 1024

@@ -41,7 +41,17 @@ void Environment::initialize(
     savesDirectory = requiredSavesDirectory;
 }
 
+void Environment::setAudioVideoEnable(int flags) {
+    audioVideoEnable = flags;
+}
+
+void Environment::setSavestateContext(int context) {
+    savestateContext = context;
+}
+
 void Environment::deinitialize() {
+    audioVideoEnable = 3;
+    savestateContext = RETRO_SAVESTATE_CONTEXT_NORMAL;
     callback_get_current_framebuffer = nullptr;
     hw_context_reset = nullptr;
     hw_context_destroy = nullptr;
@@ -318,9 +328,15 @@ bool Environment::handle_callback_environment(unsigned cmd, void *data) {
             LOGD("Called RETRO_ENVIRONMENT_SET_CONTROLLER_INFO");
             return environment_handle_set_controller_info(static_cast<const struct retro_controller_info*>(data));
 
+        // Kasetto: asked every frame by cores that can skip drawing or sound for frames that are
+        // thrown away (run-ahead, fast-forward), so no logging here
         case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
-            LOGD("Called RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE");
-            return false;
+            if (data) *((int*) data) = audioVideoEnable;
+            return true;
+
+        case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+            if (data) *((int*) data) = savestateContext;
+            return true;
 
         case RETRO_ENVIRONMENT_GET_LANGUAGE:
             LOGD("Called RETRO_ENVIRONMENT_GET_LANGUAGE");

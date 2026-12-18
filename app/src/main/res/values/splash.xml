@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.Kasetto.SplashScreen" parent="Theme.SplashScreen">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_kasetto_animated</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+
+        <item name="postSplashScreenTheme">@style/Theme.Kasetto</item>
+    </style>
+
+</resources>
