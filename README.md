@@ -125,4 +125,4 @@ The `libretrodroid/` module is [LibretroDroid](https://github.com/Swordfish90/Li
 
 Found a bug or have an idea? [Open an issue](https://github.com/MohammadAliUstad/Kasetto/issues) or [send an email](mailto:mohammadaliustad@gmail.com).
 
-Kasetto is made by [Mohammad Ali Ustad](https://github.com/MohammadAliUstad) under [Yugen Tech](https://play.google.com/store/apps/developer?id=Yugen+Tech). Also from the same desk: [Sessions](https://github.com/MohammadAliUstad/Sessions), a focus timer.
+Kasetto is made by [Mohammad Ali Ustad](https://github.com/MohammadAliUstad) under [Yugen Tech](https://play.google.com/store/apps/developer?id=Yugen+Tech).
