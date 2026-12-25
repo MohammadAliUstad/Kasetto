@@ -8,7 +8,7 @@
 
 ## Overview
 
-Kasetto plays classic console games that you own. Point it at a folder and it builds a library with box art, shelves and a game of the day. Pick up with a controller or the on-screen pad, save anywhere, rewind a mistake and carry on where you left off.
+Kasetto plays classic console games that you own. Point it at a folder and tune through your games on a radio-style scale, each in its own colour. Pick up with a controller or the on-screen pad, save anywhere, rewind a mistake and carry on where you left off.
 
 Kasetto comes with no games. Game files are never committed to this repository.
 
@@ -21,16 +21,22 @@ Kasetto comes with no games. Game files are never committed to this repository.
 - **Sega:** Genesis / Mega Drive (with the 6-button pad), Master System and Game Gear.
 - **Sony:** PlayStation, including multi-disc games with a disc changer.
 - **Zipped Games:** Games inside zip files play as they are.
+- **`.bin` Files:** Genesis games named `.bin` are told apart from disc tracks by their header.
 
 ### Library
-- **Folder Scanning:** Choose a folder and Kasetto finds your games, with box art.
-- **Shelves & Search:** Browse by system, find any game fast, and see a game of the day.
+- **Folder Scanning:** Choose a folder and Kasetto finds your games, with their title screens.
+- **Tuner & Library:** Tune between games on Play, or go through them by maker, console, favourites and what you haven't started.
 - **Your Week:** Play time and recently played games.
+- **Make It Yours:** Rename a game, give it your own picture, sort the library, pick the app's colour, or hide a game and bring it back later.
+- **Open With:** Open a game from a file manager and Kasetto adds it to your library.
 
 ### Playing
 - **Controllers:** Plug in or pair a controller and it just works, with per-controller button mapping and support for more than one player.
-- **Touch Controls:** An on-screen pad that hides itself when a controller is connected, with a choice of styles.
-- **Saves & Save States:** In-game saves, save state slots and resume where you left off.
+- **Touch Controls:** An on-screen pad that hides itself when a controller is connected, with a choice of styles, sizes and opacity, and an analogue stick for PlayStation.
+- **Portrait or Landscape:** Play either way up, or let the game follow the phone.
+- **Rumble:** On the controller, or the phone when you play by touch.
+- **Cheats:** Add Game Genie, GameShark or Action Replay codes and switch them while you play.
+- **Saves & Save States:** In-game saves, save state slots with a picture of each, and resume where you left off.
 - **Rewind & Fast-Forward:** Rewind a mistake (hold L2) or speed through the slow parts.
 - **Run-Ahead:** Less input lag, for games that need quick reactions.
 - **Screen Filters:** Shaders for a sharper or more retro picture.
@@ -75,7 +81,7 @@ libretrodroid/  Kasetto's copy of LibretroDroid 0.14.0, the libretro frontend (G
 * **DataStore** - Settings and preferences, stored on the device.
 * **Koin** - Lightweight dependency injection.
 * **Coil** - Box art.
-* **Haze** - Glass blur effects.
+* **Funnel Display & Funnel Sans** - Lettering, under the SIL Open Font Licence.
 
 ---
 
@@ -104,7 +110,7 @@ cd Kasetto
 
 3. **Add Your Games**
 * Copy games you own to a folder on the device and choose that folder in Kasetto.
-* PlayStation games need a BIOS file (such as `scph5501.bin`) that you dump from your own console. Put it next to your games and Kasetto copies it to where the core looks.
+* PlayStation games run without a BIOS file, though some need one (such as `scph5501.bin`, dumped from your own console) to start or save. Famicom Disk System games always need `disksys.rom`. Add them in Settings under BIOS files, or put them next to your games.
 
 ---
 

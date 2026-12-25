@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -30,14 +32,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /*
- * Settings pieces in Kasetto's own style: open lists (rows divided by hairlines, no rounded
- * stacks), a section title in the display face, and Kasetto's toggle in place of Material's
- * switch. Rows sit on the page gutter; give them Modifier.padding(horizontal = Gutter.Page).
+ * Rows for settings and lists, divided by hairlines. They sit on the page gutter; give them
+ * Modifier.padding(horizontal = Gutter.Page).
  */
 
 /** A group's heading, in the display face. */
@@ -47,7 +49,7 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
         text = title,
         style = KasettoType.sectionTitle,
         color = MaterialTheme.colorScheme.onSurface,
-        modifier = modifier.fillMaxWidth().padding(top = 28.dp, bottom = 6.dp),
+        modifier = modifier.fillMaxWidth().padding(top = 36.dp, bottom = 8.dp).semantics { heading() },
     )
 }
 
@@ -64,7 +66,7 @@ private fun rowAlpha(enabled: Boolean): Float {
 }
 
 /**
- * A row that opens something: an optional icon, title, subtitle and a chevron, with a hairline
+ * A row that opens something: an optional icon, title, subtitle and a [value] or chevron, with a hairline
  * above all but the first ([index] 0). Disabled, the whole row fades back.
  */
 @Composable
@@ -76,7 +78,8 @@ fun SettingsListItem(
     subtitle: String? = null,
     leadingIcon: ImageVector? = null,
     enabled: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
+    /** How it stands now, shown at the end in place of the chevron: "2", "Ready". */
+    value: String? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val alpha = rowAlpha(enabled)
@@ -90,19 +93,22 @@ fun SettingsListItem(
                         haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
                         onClick()
                     }
-                    .padding(vertical = 16.dp),
+                    .heightIn(min = 60.dp).padding(vertical = 12.dp),
         ) {
             if (leadingIcon != null) {
-                IconDisc(leadingIcon)
-                Spacer(Modifier.width(14.dp))
+                Icon(leadingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(16.dp))
             }
-            RowText(title, subtitle, Modifier.weight(1f))
-            trailing?.invoke()
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-            )
+            RowText(title, subtitle, Modifier.weight(1f).padding(end = 12.dp))
+            if (value != null) {
+                Text(value, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
         }
     }
 }
@@ -133,7 +139,7 @@ fun SettingsSwitchItem(
             modifier =
                 Modifier.fillMaxWidth()
                     .clickable(enabled = enabled) { toggle(!checked) }
-                    .padding(vertical = 16.dp),
+                    .heightIn(min = 60.dp).padding(vertical = 12.dp),
         ) {
             RowText(title, subtitle, Modifier.weight(1f).padding(end = 12.dp))
             KasettoToggle(checked = checked, onCheckedChange = null, enabled = enabled)
@@ -144,7 +150,7 @@ fun SettingsSwitchItem(
 @Composable
 private fun RowText(title: String, subtitle: String?, modifier: Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+        Text(text = title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         if (subtitle != null) {
             Text(
                 text = subtitle,
@@ -158,13 +164,7 @@ private fun RowText(title: String, subtitle: String?, modifier: Modifier) {
 /** Stands in for a store button until an app is out. */
 @Composable
 fun ComingSoonLabel(modifier: Modifier = Modifier) {
-    Tag(
-        text = "Coming soon",
-        modifier = modifier,
-        container = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        size = TagSize.Large,
-    )
+    Text("Coming soon", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = modifier)
 }
 
 /**
@@ -193,8 +193,8 @@ fun AnimatedVectorIcon(@DrawableRes res: Int, isAnimating: Boolean, modifier: Mo
 }
 
 /**
- * The frame every screen opened from Settings shares: a round back button and a big title with
- * its subtitle, over the page.
+ * The frame every screen opened from Settings shares: back, then a big title with its
+ * subtitle, over the page.
  */
 @Composable
 fun SubScreenScaffold(

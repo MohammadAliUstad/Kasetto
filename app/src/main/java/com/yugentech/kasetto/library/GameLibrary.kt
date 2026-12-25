@@ -2,6 +2,7 @@ package com.yugentech.kasetto.library
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
@@ -12,8 +13,10 @@ import com.yugentech.kasetto.GameActivity
 import com.yugentech.kasetto.GameSystem
 import com.yugentech.kasetto.RomLibrary
 import com.yugentech.kasetto.game.GameLaunch
+import com.yugentech.kasetto.game.STATE_SLOTS
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +60,22 @@ class GameLibrary private constructor(private val context: Context) {
     /** Time played, a session per stretch of play, oldest first, kept for a year. */
     val sessions: StateFlow<List<PlaySession>> = _sessions.asStateFlow()
 
+    private val _hiddenGames = MutableStateFlow<List<Game>>(emptyList())
+
+    /** Folder games the player took out of the library, to bring back from Settings. */
+    val hiddenGames: StateFlow<List<Game>> = _hiddenGames.asStateFlow()
+
+    private val _incoming = MutableStateFlow<Uri?>(null)
+
+    /** A game opened from another app (a file manager), waiting for the library screen to add it. */
+    val incoming: StateFlow<Uri?> = _incoming.asStateFlow()
+
+    fun openFrom(uri: Uri) {
+        _incoming.value = uri
+    }
+
+    fun takeIncoming(): Uri? = _incoming.value.also { _incoming.value = null }
+
     /** Credits [durationMs] of play to [gameId]. Short blips (opening and leaving) don't count. */
     fun recordPlay(gameId: String, durationMs: Long) {
         if (durationMs < MIN_SESSION_MS) return
@@ -74,13 +93,26 @@ class GameLibrary private constructor(private val context: Context) {
     }
 
     // What the library remembers per game, beyond what the file system tells it
-    private data class Meta(val favorite: Boolean, val lastPlayedAt: Long?, val addedAt: Long)
+    private data class Meta(
+        val favorite: Boolean,
+        val lastPlayedAt: Long?,
+        val addedAt: Long,
+        /** The player's own name for it, over the file's. */
+        val title: String? = null,
+        /** The player's own cover: a file name in [coversDir]. */
+        val cover: String? = null,
+    )
 
     private val meta = mutableMapOf<String, Meta>()
     private val hidden = mutableSetOf<String>()
     // Games found in folders, by folder, from the last scan
     private val scanned = mutableMapOf<String, List<Game>>()
 
+    // What's inside zips and .bin files in app storage, by path and modification time
+    private val localContents = mutableMapOf<String, Pair<String?, GameSystem>?>()
+    private val pending = mutableMapOf<String, Pending>()
+
+    // Below every field above: loading starts on another thread straight away
     init {
         scope.launch {
             mutex.withLock { load() }
@@ -112,7 +144,8 @@ class GameLibrary private constructor(private val context: Context) {
                         if (Archives.isArchive(name)) {
                             Archives.gameIn { context.contentResolver.openInputStream(uri) } != null
                         } else {
-                            GameSystem.ofName(name) != null
+                            GameSystem.ofName(name) != null ||
+                                RomSniffer.system(name, -1) { context.contentResolver.openInputStream(uri) } != null
                         }
                     if (!playable) return@runCatching ImportResult.Unsupported(name)
                     val target = File(romsDir(context), File(name).name)
@@ -181,10 +214,126 @@ class GameLibrary private constructor(private val context: Context) {
                     is GameSource.Local -> source.file.delete()
                     is GameSource.Document -> hidden += game.id
                 }
-                meta.remove(game.id)
+                // A hidden game keeps its name, cover and history for when it's brought back
+                if (game.source is GameSource.Local) meta.remove(game.id)?.cover?.let { File(coversDir, it).delete() }
                 save()
             }
             publish()
+        }
+    }
+
+    /** Puts a hidden game back in the library. */
+    fun unhide(game: Game) {
+        scope.launch {
+            mutex.withLock {
+                hidden -= game.id
+                save()
+            }
+            publish()
+        }
+    }
+
+    /** Names [game] what the player likes; blank goes back to the name from its file. */
+    fun rename(game: Game, title: String) = updateMeta(game) { it.copy(title = title.trim().ifEmpty { null }) }
+
+    /** Copies [image] in as the game's cover, or with null goes back to its box art. */
+    suspend fun setCover(game: Game, image: Uri?): Boolean =
+        withContext(Dispatchers.IO) {
+            val saved =
+                image?.let { uri ->
+                    // A new name each time, so the image cache doesn't show the old one
+                    val target = File(coversDir, "${UUID.randomUUID()}.img")
+                    runCatching {
+                            context.contentResolver.openInputStream(uri).use { input ->
+                                requireNotNull(input) { "Couldn't open $uri" }
+                                target.outputStream().use { input.copyTo(it) }
+                            }
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(target.path, bounds)
+                            check(bounds.outWidth > 0) { "Not an image" }
+                            target.name
+                        }
+                        .onFailure {
+                            target.delete()
+                            Log.e(TAG, "Couldn't use that cover", it)
+                        }
+                        .getOrNull() ?: return@withContext false
+                }
+            mutex.withLock {
+                val current = meta[game.id] ?: Meta(false, null, game.addedAt)
+                current.cover?.let { File(coversDir, it).delete() }
+                meta[game.id] = current.copy(cover = saved)
+                save()
+            }
+            publish()
+            true
+        }
+
+    private fun updateMeta(game: Game, change: (Meta) -> Meta) {
+        scope.launch {
+            mutex.withLock {
+                meta[game.id] = change(meta[game.id] ?: Meta(false, null, game.addedAt))
+                save()
+            }
+            publish()
+        }
+    }
+
+    private val coversDir: File
+        get() = File(context.filesDir, "covers").apply { mkdirs() }
+
+    /** What the game's saves, states and cheats are named after. */
+    suspend fun saveNameOf(game: Game): String =
+        withContext(Dispatchers.IO) {
+            val name = game.fileName
+            when {
+                !game.system.usesDiscs -> File(game.archiveEntry ?: name).nameWithoutExtension
+                DiscGames.isPlaylist(name) ->
+                    runCatching { siblingsOf(game.source)[name]?.let { playlistSaveName(name, readText(it)) } }
+                        .getOrNull() ?: DiscGames.groupName(name)
+                DiscGames.discNumber(name) != null -> DiscGames.groupName(name)
+                else -> name.substringBeforeLast('.')
+            }
+        }
+
+    /** Named after the discs, so the game keeps the same saves opened from its playlist or a disc. */
+    private fun playlistSaveName(fileName: String, text: String): String =
+        DiscGames.playlistEntries(text).firstOrNull()?.let { DiscGames.groupName(File(it).name) }
+            ?: DiscGames.groupName(fileName)
+
+    /** The game's save states, newest first. */
+    suspend fun savePoints(game: Game): List<SavePoint> {
+        val name = saveNameOf(game)
+        return withContext(Dispatchers.IO) {
+            val dir = File(context.filesDir, "states/${game.system.name}")
+            (1..STATE_SLOTS)
+                .mapNotNull { slot ->
+                    val state = File(dir, "$name.state$slot").takeIf { it.exists() } ?: return@mapNotNull null
+                    SavePoint(slot, state.lastModified(), File(dir, "$name.state$slot.webp").takeIf { it.exists() })
+                }
+                .sortedByDescending { it.savedAt }
+        }
+    }
+
+    /** The game as it looked when it was last paused, or null if it never has been. */
+    suspend fun lastScreen(game: Game): File? {
+        val name = saveNameOf(game)
+        return withContext(Dispatchers.IO) {
+            File(context.filesDir, "states/${game.system.name}/$name.screen.webp").takeIf { it.exists() }
+        }
+    }
+
+    /** Deletes the game's in-game save and save states. True if there was anything to delete. */
+    suspend fun deleteSaves(game: Game): Boolean {
+        val name = saveNameOf(game)
+        return withContext(Dispatchers.IO) {
+            val saves = File(context.filesDir, "saves/${game.system.name}/$name.srm")
+            val states =
+                File(context.filesDir, "states/${game.system.name}").listFiles().orEmpty().filter {
+                    it.name.startsWith("$name.state") || it.name == "$name.auto.state"
+                }
+            File(context.filesDir, "states/${game.system.name}/$name.screen.webp").delete()
+            (states + saves).map { it.delete() }.any { it }
         }
     }
 
@@ -207,13 +356,20 @@ class GameLibrary private constructor(private val context: Context) {
      * Starts [game] and records it as last played. Cartridge games from folders are copied to the
      * cache first, because those cores load from a real file path; disc games are read in place.
      */
-    fun play(context: Context, game: Game) {
+    fun play(context: Context, game: Game, slot: Int? = null) {
         scope.launch {
             val launch =
                 runCatching {
+                        check(
+                            !game.fileName.endsWith(".fds", ignoreCase = true) &&
+                                game.archiveEntry?.endsWith(".fds", ignoreCase = true) != true ||
+                                BiosFiles(this@GameLibrary.context).has(Bios.FAMICOM_DISK)
+                        ) {
+                            "Famicom Disk games need disksys.rom. Add it in Settings, under BIOS files"
+                        }
                         if (game.system.usesDiscs) discLaunch(game)
                         else
-                            checkNotNull(GameLaunch.forFile(fileToPlay(game))) {
+                            checkNotNull(GameLaunch.forFile(fileToPlay(game), game.system)) {
                                 "Kasetto doesn't know which console it's for"
                             }
                     }
@@ -240,7 +396,7 @@ class GameLibrary private constructor(private val context: Context) {
             publish()
             withContext(Dispatchers.Main) {
                 context.startActivity(
-                    GameActivity.intent(context, launch.forGame(game.id)).apply {
+                    GameActivity.intent(context, launch.forGame(game.id, slot)).apply {
                         if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                 )
@@ -304,13 +460,9 @@ class GameLibrary private constructor(private val context: Context) {
             DiscGames.isPlaylist(main) -> {
                 val playlist = siblings[main] ?: error("$main is missing")
                 files[main] = playlist
-                val entries = DiscGames.playlistEntries(readText(playlist))
-                entries.forEach(::addDisc)
-                // Named after the discs, not the playlist, so the game keeps the same saves
-                // whether it's opened from its playlist or from "(Disc 1)"
-                saveName =
-                    entries.firstOrNull()?.let { DiscGames.groupName(File(it).name) }
-                        ?: DiscGames.groupName(main)
+                val text = readText(playlist)
+                DiscGames.playlistEntries(text).forEach(::addDisc)
+                saveName = playlistSaveName(main, text)
             }
             DiscGames.discNumber(main) != null -> {
                 val group = DiscGames.groupName(main)
@@ -408,7 +560,7 @@ class GameLibrary private constructor(private val context: Context) {
                 val (folders, known) =
                     mutex.withLock {
                         _folders.value to
-                            scanned.values.flatten().associate { it.id to it.archiveEntry }
+                            scanned.values.flatten().associateBy { it.id }
                     }
                 val results = folders.associate { it.uri.toString() to scanFolder(it.uri, known) }
                 mutex.withLock {
@@ -424,8 +576,8 @@ class GameLibrary private constructor(private val context: Context) {
         }
     }
 
-    /** [knownZips]: what's inside zips seen before, by id, so they aren't opened again. */
-    private fun scanFolder(treeUri: Uri, knownZips: Map<String, String?>): List<Game> {
+    /** [known]: games from the last scan, by id, so zips and .bin files aren't opened again. */
+    private fun scanFolder(treeUri: Uri, known: Map<String, Game>): List<Game> {
         val found = mutableListOf<Game>()
         val rootId =
             runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
@@ -436,6 +588,7 @@ class GameLibrary private constructor(private val context: Context) {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
             )
         while (pending.isNotEmpty()) {
             val parentId = pending.removeFirst()
@@ -443,6 +596,10 @@ class GameLibrary private constructor(private val context: Context) {
             runCatching {
                     context.contentResolver.query(children, columns, null, null, null)?.use {
                         cursor ->
+                        val names = buildList { while (cursor.moveToNext()) cursor.getString(1)?.let(::add) }
+                        // Next to a .cue, a .bin is one of its tracks: don't open them to look
+                        val hasDiscs = names.any(DiscGames::isCueSheet)
+                        cursor.moveToPosition(-1)
                         while (cursor.moveToNext()) {
                             val id = cursor.getString(0)
                             val name = cursor.getString(1) ?: continue
@@ -452,21 +609,23 @@ class GameLibrary private constructor(private val context: Context) {
                                 continue
                             }
                             val uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-                            if (BIOS_FILE.matches(name)) {
+                            if (Bios.ofName(name) != null) {
                                 importBios(name, uri)
                                 continue
                             }
-                            val entry =
-                                if (Archives.isArchive(name)) {
-                                    knownZips[uri.toString()]
-                                        ?: Archives.gameIn {
-                                            context.contentResolver.openInputStream(uri)
-                                        }
-                                        ?: continue
-                                } else {
-                                    null
+                            val seen = known[uri.toString()]
+                            val open = { context.contentResolver.openInputStream(uri) }
+                            val (entry, system) =
+                                when {
+                                    seen != null -> seen.archiveEntry to seen.system
+                                    Archives.isArchive(name) -> Archives.gameIn(open) ?: continue
+                                    RomSniffer.isAmbiguous(name) -> {
+                                        if (hasDiscs) continue
+                                        val size = if (cursor.isNull(3)) -1 else cursor.getLong(3)
+                                        null to (RomSniffer.system(name, size, open) ?: continue)
+                                    }
+                                    else -> null to (GameSystem.ofName(name) ?: continue)
                                 }
-                            val system = GameSystem.ofName(entry ?: name) ?: continue
                             val source = GameSource.Document(uri, treeUri, parentId)
                             found += game(uri.toString(), name, system, source, entry)
                         }
@@ -512,33 +671,33 @@ class GameLibrary private constructor(private val context: Context) {
         val m = meta[id]
         return Game(
             id = id,
-            title = GameNames.title(fileName),
+            title = m?.title ?: GameNames.title(fileName),
             fileName = fileName,
             system = system,
             source = source,
-            cover = GameNames.coverUrl(system, fileName),
+            cover =
+                m?.cover?.let { Uri.fromFile(File(coversDir, it)).toString() }
+                    ?: GameNames.coverUrl(system, archiveEntry?.let { File(it).name } ?: fileName),
             isFavorite = m?.favorite ?: false,
             lastPlayedAt = m?.lastPlayedAt,
             addedAt = m?.addedAt ?: System.currentTimeMillis(),
             archiveEntry = archiveEntry,
+            hasCustomCover = m?.cover != null,
         )
     }
-
-    // What's inside zips in app storage, by path and modification time
-    private val localZips = mutableMapOf<String, String?>()
 
     /** The games copied into the app, as they are on disk now. Call with the mutex held. */
     private fun localGames(): List<Game> =
         romsDir(context).listFiles().orEmpty().mapNotNull { file ->
-            val entry =
-                if (Archives.isArchive(file.name)) {
-                    localZips.getOrPut("${file.path}:${file.lastModified()}") {
-                        Archives.gameIn { file.inputStream() }
+            val (entry, system) =
+                if (Archives.isArchive(file.name) || RomSniffer.isAmbiguous(file.name)) {
+                    localContents.getOrPut("${file.path}:${file.lastModified()}") {
+                        if (Archives.isArchive(file.name)) Archives.gameIn { file.inputStream() }
+                        else RomSniffer.system(file.name, file.length()) { file.inputStream() }?.let { null to it }
                     } ?: return@mapNotNull null
                 } else {
-                    null
+                    null to (GameSystem.ofName(file.name) ?: return@mapNotNull null)
                 }
-            val system = GameSystem.ofName(entry ?: file.name) ?: return@mapNotNull null
             game(file.absolutePath, file.name, system, GameSource.Local(file), entry)
         }
 
@@ -552,6 +711,7 @@ class GameLibrary private constructor(private val context: Context) {
                     scanned.values.flatten().map {
                         game(it.id, it.fileName, it.system, it.source, it.archiveEntry)
                     }
+                _hiddenGames.value = fromFolders.filter { it.id in hidden }.distinctBy { it.id }.sortedBy { it.title.lowercase() }
                 DiscGames.collapse((local + fromFolders).filterNot { it.id in hidden }) { game ->
                         when (val source = game.source) {
                             is GameSource.Local -> source.file.parent.orEmpty()
@@ -584,6 +744,8 @@ class GameLibrary private constructor(private val context: Context) {
                                 favorite = g.optBoolean("favorite"),
                                 lastPlayedAt = g.optLong("lastPlayedAt", 0L).takeIf { it > 0 },
                                 addedAt = g.optLong("addedAt", System.currentTimeMillis()),
+                                title = g.optString("title").ifEmpty { null },
+                                cover = g.optString("cover").ifEmpty { null },
                             )
                     }
                 }
@@ -610,7 +772,9 @@ class GameLibrary private constructor(private val context: Context) {
                                 val name = saved.getString("name")
                                 val inside = saved.optString("entry").ifEmpty { null }
                                 val system =
-                                    GameSystem.ofName(inside ?: name) ?: return@mapNotNull null
+                                    saved.optString("system").let { s -> GameSystem.entries.firstOrNull { it.name == s } }
+                                        ?: GameSystem.ofName(inside ?: name)
+                                        ?: return@mapNotNull null
                                 val uri = saved.getString("uri").toUri()
                                 val parentId = saved.optString("parent").ifEmpty { null }
                                 val source = GameSource.Document(uri, folderUri.toUri(), parentId)
@@ -642,7 +806,9 @@ class GameLibrary private constructor(private val context: Context) {
                                 JSONObject()
                                     .put("favorite", m.favorite)
                                     .put("lastPlayedAt", m.lastPlayedAt ?: 0L)
-                                    .put("addedAt", m.addedAt),
+                                    .put("addedAt", m.addedAt)
+                                    .put("title", m.title.orEmpty())
+                                    .put("cover", m.cover.orEmpty()),
                             )
                         }
                     },
@@ -677,6 +843,7 @@ class GameLibrary private constructor(private val context: Context) {
                                             JSONObject()
                                                 .put("uri", it.id)
                                                 .put("name", it.fileName)
+                                                .put("system", it.system.name)
                                                 .put("entry", it.archiveEntry ?: "")
                                                 .put(
                                                     "parent",
@@ -717,8 +884,6 @@ class GameLibrary private constructor(private val context: Context) {
     // applied when the game turns up (its folder is added, say)
     private data class Pending(val meta: Meta, val hidden: Boolean)
 
-    private val pending = mutableMapOf<String, Pending>()
-
     /**
      * A game's name on any device: its console and file name. Ids don't travel (a folder game's
      * id is a content URI only this device can open), but the same file in the same console's
@@ -731,6 +896,8 @@ class GameLibrary private constructor(private val context: Context) {
             .put("favorite", m.favorite)
             .put("lastPlayedAt", m.lastPlayedAt ?: 0L)
             .put("addedAt", m.addedAt)
+            .put("title", m.title.orEmpty())
+            .put("cover", m.cover.orEmpty())
             .put("hidden", isHidden)
 
     private fun pendingFrom(json: JSONObject) =
@@ -739,6 +906,8 @@ class GameLibrary private constructor(private val context: Context) {
                 favorite = json.optBoolean("favorite"),
                 lastPlayedAt = json.optLong("lastPlayedAt", 0L).takeIf { it > 0 },
                 addedAt = json.optLong("addedAt", System.currentTimeMillis()),
+                title = json.optString("title").ifEmpty { null },
+                cover = json.optString("cover").ifEmpty { null },
             ),
             json.optBoolean("hidden"),
         )
@@ -855,13 +1024,6 @@ class GameLibrary private constructor(private val context: Context) {
         private const val TAG = "KasettoLibrary"
         private const val MIN_SESSION_MS = 15_000L
         private const val SESSION_KEEP_MS = 366L * 24 * 60 * 60 * 1000
-
-        /**
-         * BIOS files picked up from game folders: PlayStation (scph*.bin, psxonpsp660.bin,
-         * ps1_rom.bin) and the Famicom Disk System (disksys.rom).
-         */
-        private val BIOS_FILE =
-            Regex("(scph\\w*|psxonpsp\\d*|ps1_rom)\\.bin|disksys\\.rom", RegexOption.IGNORE_CASE)
 
         @Volatile private var instance: GameLibrary? = null
 

@@ -3,15 +3,11 @@ package com.yugentech.kasetto.ui.settings
 import android.text.format.Formatter
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -20,7 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -28,18 +23,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yugentech.kasetto.backup.Backup
 import com.yugentech.kasetto.backup.BackupViewModel
 import com.yugentech.kasetto.backup.BackupViewModel.State
-import com.yugentech.kasetto.ui.components.BlockStat
 import com.yugentech.kasetto.ui.components.ControlSize
-import com.yugentech.kasetto.ui.components.GameArt
+import com.yugentech.kasetto.ui.components.Facts
 import com.yugentech.kasetto.ui.components.Gutter
 import com.yugentech.kasetto.ui.components.KasettoDialog
 import com.yugentech.kasetto.ui.components.KasettoSheet
-import com.yugentech.kasetto.ui.components.PillButton
 import com.yugentech.kasetto.ui.components.SectionHeader
 import com.yugentech.kasetto.ui.components.SettingsListItem
 import com.yugentech.kasetto.ui.components.SettingsSwitchItem
 import com.yugentech.kasetto.ui.components.SheetHeader
-import com.yugentech.kasetto.ui.components.ArtImage
+import com.yugentech.kasetto.ui.components.SlabButton
 import org.koin.compose.viewmodel.koinViewModel
 
 /**
@@ -97,7 +90,6 @@ fun BackupSection(modifier: Modifier = Modifier, viewModel: BackupViewModel = ko
         is State.Exported ->
             KasettoDialog(
                 title = "All packed up",
-                icon = Icons.Rounded.CheckCircle,
                 message =
                     "Copy the file to your other device, then open Settings there and choose Restore." +
                         if (s.withGames) "" else " Games copied into the app weren't included, so add them there again.",
@@ -108,7 +100,6 @@ fun BackupSection(modifier: Modifier = Modifier, viewModel: BackupViewModel = ko
         is State.Restored ->
             KasettoDialog(
                 title = "Welcome back",
-                icon = Icons.Rounded.CheckCircle,
                 message = restoredMessage(s.result),
                 primaryLabel = "Let's play",
                 onPrimary = viewModel::dismiss,
@@ -117,7 +108,6 @@ fun BackupSection(modifier: Modifier = Modifier, viewModel: BackupViewModel = ko
         is State.Failed ->
             KasettoDialog(
                 title = if (s.restoring) "Couldn't restore" else "Couldn't export",
-                icon = Icons.Rounded.ErrorOutline,
                 message = s.message,
                 primaryLabel = "OK",
                 onPrimary = viewModel::dismiss,
@@ -129,7 +119,6 @@ fun BackupSection(modifier: Modifier = Modifier, viewModel: BackupViewModel = ko
     if (pendingRestore != null) {
         KasettoDialog(
             title = "Restore this backup?",
-            icon = Icons.Rounded.Restore,
             message =
                 "Its saves, history and settings come in on top of what's here. A save for the same " +
                     "game is replaced by the backup's; nothing else is removed.",
@@ -168,23 +157,17 @@ private fun ExportSheet(
     val context = LocalContext.current
     KasettoSheet(onDismiss = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
-            ArtImage(
-                GameArt.Package,
-                size = 72.dp,
-                float = true,
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp),
-            )
             SheetHeader(
                 title = "Take it with you",
                 subtitle = "One file with everything, to keep safe or open on another device.",
             )
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = Gutter.Sheet, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                BlockStat(contents?.saves?.toString() ?: "–", "saves", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-                BlockStat(contents?.states?.toString() ?: "–", "save states", MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
-            }
+            Facts(
+                listOf(
+                    (contents?.saves?.toString() ?: "") to "saves",
+                    (contents?.states?.toString() ?: "") to "save states",
+                ),
+                Modifier.padding(horizontal = Gutter.Sheet, vertical = 4.dp),
+            )
             if (contents != null && contents.gamesInApp > 0) {
                 val size = Formatter.formatShortFileSize(context, contents.gamesInAppBytes)
                 SettingsSwitchItem(
@@ -203,12 +186,12 @@ private fun ExportSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = Gutter.Sheet, vertical = 8.dp),
             )
-            PillButton(
+            SlabButton(
                 text = "Choose where to save",
                 onClick = onExport,
                 size = ControlSize.Large,
                 icon = Icons.Rounded.SaveAlt,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter.SheetBlock, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter.Sheet, vertical = 8.dp),
             )
         }
     }

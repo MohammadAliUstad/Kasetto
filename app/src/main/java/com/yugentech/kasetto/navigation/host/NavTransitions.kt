@@ -42,7 +42,7 @@ fun rememberNavTransitions(): NavTransitions {
 
 class NavTransitions(private val slideDistancePx: Int) {
 
-    /** Switching tabs: [forward] when the new tab is to the right, so they move as the dock reads. */
+    /** Switching tabs: [forward] when the new tab is to the right, so they move as the names read. */
     fun tabSwitch(forward: Boolean): ContentTransform =
         sharedAxisIn(forward) togetherWith sharedAxisOut(forward)
 

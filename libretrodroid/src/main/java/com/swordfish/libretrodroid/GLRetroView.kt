@@ -55,6 +55,11 @@ class GLRetroView(
         LibretroDroid.setAudioEnabled(value)
     }
 
+    /** Kasetto: how loud the game is, 0 (silent) to 1 (as the core plays it). */
+    var audioVolume: Float by Delegates.observable(1f) { _, _, value ->
+        LibretroDroid.setAudioVolume(value)
+    }
+
     var frameSpeed: Int by Delegates.observable(1) { _, _, value ->
         LibretroDroid.setFrameSpeed(value)
     }
@@ -196,6 +201,14 @@ class GLRetroView(
     fun setCheat(index: Int, enable: Boolean, code: String, useEmulationThread: Boolean = true) {
         runOnEmulationThread(useEmulationThread) {
             LibretroDroid.setCheat(index, enable, code)
+        }
+    }
+
+    /** Kasetto: replaces every cheat with [codes]. */
+    fun setCheats(codes: List<String>, useEmulationThread: Boolean = true) {
+        runOnEmulationThread(useEmulationThread) {
+            LibretroDroid.resetCheat()
+            codes.forEachIndexed { index, code -> LibretroDroid.setCheat(index, true, code) }
         }
     }
 

@@ -12,13 +12,17 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yugentech.kasetto.library.GameLibrary
 import com.yugentech.kasetto.navigation.host.AppNavHost
 import com.yugentech.kasetto.theme.viewmodel.ThemeViewModel
+import com.yugentech.kasetto.ui.LocalTuning
+import com.yugentech.kasetto.ui.rememberTuning
 import com.yugentech.theme.KasettoTheme
 import com.yugentech.theme.ThemeRevealHost
 import com.yugentech.theme.builder.isDarkTheme
@@ -47,6 +51,7 @@ class MainActivity : ComponentActivity() {
                     SystemClock.elapsedRealtime() - shownAt < SPLASH_MIN_MS
             }
             launchDebugRom(intent)
+            openGameFrom(intent)
         }
 
         enableEdgeToEdge()
@@ -65,13 +70,20 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            KasettoTheme(themeConfiguration = themeConfiguration, hapticsEnabled = hapticsEnabled) {
+            val tuning = rememberTuning()
+            KasettoTheme(
+                themeConfiguration = themeConfiguration,
+                hapticsEnabled = hapticsEnabled,
+                gameTint = tuning.tint,
+            ) {
                 ThemeRevealHost {
                     Surface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background,
                     ) {
-                        AppNavHost(themeViewModel = themeViewModel)
+                        CompositionLocalProvider(LocalTuning provides tuning) {
+                            AppNavHost(themeViewModel = themeViewModel)
+                        }
                     }
                 }
             }
@@ -81,6 +93,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         launchDebugRom(intent)
+        openGameFrom(intent)
+    }
+
+    /** "Open with Kasetto" from a file manager: the library copies the game in. */
+    private fun openGameFrom(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) intent.data?.let(GameLibrary.get(this)::openFrom)
     }
 
     /**

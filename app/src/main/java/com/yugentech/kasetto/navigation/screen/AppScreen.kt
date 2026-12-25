@@ -1,24 +1,23 @@
 package com.yugentech.kasetto.navigation.screen
 
+import android.net.Uri
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 
 /** Every screen in the app's navigation, as Quill's AppScreen. The game screen is its own activity. */
 sealed class AppScreen(val route: String) {
     data object Main : AppScreen("main")
 
-    /** A whole shelf, by its id (see ShelfIds): all games, favourites, a console... */
-    data object Shelf : AppScreen("shelf") {
-        const val ARG = "shelf"
-        const val ROUTE = "shelf/{$ARG}"
+    /** One game's page, by the game's id. */
+    data object Game : AppScreen("game") {
+        const val ARG = "game"
+        const val ROUTE = "game/{$ARG}"
         val arguments: List<NamedNavArgument> =
             listOf(navArgument(ARG) { type = NavType.StringType })
 
-        fun createRoute(shelfId: String): String =
-            "shelf/" + URLEncoder.encode(shelfId, StandardCharsets.UTF_8.toString())
+        // Ids are paths and URIs, so they're escaped whole
+        fun createRoute(gameId: String): String = "game/" + Uri.encode(gameId)
     }
 
     data object About : AppScreen("about")

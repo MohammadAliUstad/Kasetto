@@ -118,6 +118,9 @@ public class LibretroDroid {
     // Kasetto: nanoseconds the last step() spent working, without its wait for the next frame
     public static native long getLastFrameWorkNanos();
     public static native void setAudioEnabled(boolean enabled);
+
+    // Kasetto: how loud the game is, 0 to 1
+    public static native void setAudioVolume(float volume);
     public static native void setShaderConfig(GLRetroShader shader);
     public static native void setViewport(float x, float y, float width, float height);
     public static native void setViewportAlignment(int viewportAlignment);

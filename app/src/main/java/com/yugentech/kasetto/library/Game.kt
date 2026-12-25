@@ -2,7 +2,9 @@ package com.yugentech.kasetto.library
 
 import android.net.Uri
 import com.yugentech.kasetto.GameSystem
+import com.yugentech.theme.Tint
 import java.io.File
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.zip.ZipInputStream
 
@@ -38,24 +40,42 @@ data class Game(
     val addedAt: Long,
     /** For a zipped game ([fileName] ends in .zip): the game file inside it. */
     val archiveEntry: String? = null,
-)
+    /** True when the player picked [cover] themselves. */
+    val hasCustomCover: Boolean = false,
+) {
+    /** The colour the app takes when this game's up. It goes by the file, so a rename keeps it. */
+    val tint: Tint
+        get() = GameNames.tint(archiveEntry?.substringAfterLast('/') ?: fileName)
+}
+
+/** A save state of a game: its slot, when it was made and a picture of the moment, if there is one. */
+data class SavePoint(val slot: Int, val savedAt: Long, val picture: File?)
 
 /** Zipped games: most game files are passed around as .zip, one game per archive. */
 internal object Archives {
 
     fun isArchive(fileName: String) = fileName.endsWith(".zip", ignoreCase = true)
 
-    /** The name of the first file in the zip that some console plays, or null if there isn't one. */
-    fun gameIn(open: () -> InputStream?): String? =
+    /** The first file in the zip that some console plays, and that console, or null if there isn't one. */
+    fun gameIn(open: () -> InputStream?): Pair<String, GameSystem>? =
         runCatching {
                 open()?.let(::ZipInputStream)?.use { zip ->
                     generateSequence { zip.nextEntry }
                         .filterNot { it.isDirectory }
-                        .map { it.name }
-                        .firstOrNull { GameSystem.ofName(it) != null }
+                        .firstNotNullOfOrNull { entry ->
+                            // Not closed: the sniffer reads from the zip itself
+                            val system =
+                                GameSystem.ofName(entry.name)
+                                    ?: RomSniffer.system(entry.name, entry.size) { UnclosedStream(zip) }
+                            system?.let { entry.name to it }
+                        }
                 }
             }
             .getOrNull()
+
+    private class UnclosedStream(input: InputStream) : FilterInputStream(input) {
+        override fun close() = Unit
+    }
 
     /** Unpacks [entry] from the zip into [target]. */
     fun extract(open: () -> InputStream?, entry: String, target: File) {
@@ -91,15 +111,23 @@ internal object GameNames {
         return "$article $rest$subtitle".trim()
     }
 
+    /** The colour for a game kept in [fileName]. */
+    fun tint(fileName: String): Tint = Tint.forName(title(fileName))
+
     /**
      * Box art from libretro's thumbnail collection, mirrored on GitHub. Matches when the file has
      * its No-Intro name, which is how most dumps are named. The collection replaces characters
      * that aren't allowed in file names with an underscore.
      */
-    fun coverUrl(system: GameSystem, fileName: String): String {
+    fun coverUrl(system: GameSystem, fileName: String): String = thumbnail(system, fileName, "Named_Boxarts")
+
+    /** The game's title screen, from the same collection. */
+    fun titleScreenUrl(system: GameSystem, fileName: String): String = thumbnail(system, fileName, "Named_Titles")
+
+    private fun thumbnail(system: GameSystem, fileName: String, kind: String): String {
         val name = fileName.substringBeforeLast('.').replace(Regex("""[&*/:`<>?\\|"]"""), "_")
         val repo = system.thumbnailFolder.replace(' ', '_')
-        return "https://raw.githubusercontent.com/libretro-thumbnails/$repo/master/Named_Boxarts/" +
+        return "https://raw.githubusercontent.com/libretro-thumbnails/$repo/master/$kind/" +
             Uri.encode(name) + ".png"
     }
 }

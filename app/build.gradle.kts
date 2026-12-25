@@ -21,8 +21,10 @@ android {
     buildTypes {
         debug { applicationIdSuffix = ".debug" }
         release {
-            // Kept off until the keep rules for LibretroDroid's JNI and lifecycle hooks are in place
-            isMinifyEnabled = false
+            // LibretroDroid's own rules keep what its native code and lifecycle hooks reach by name
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 
@@ -49,9 +51,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.coil.compose)
-    implementation(libs.haze)
-    implementation(libs.backdrop)
-    implementation(libs.kyant.shapes)
     implementation(libs.compose.ui.tooling.preview)
     debugImplementation(libs.compose.ui.tooling)
 
@@ -65,4 +64,8 @@ dependencies {
     implementation(libs.timber)
 
     implementation(project(":libretrodroid"))
+
+    testImplementation(libs.junit)
+    // Android's own org.json is only a stub in unit tests
+    testImplementation(libs.json)
 }

@@ -3,6 +3,7 @@ package com.yugentech.kasetto.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.yugentech.kasetto.game.ControlsTheme
+import com.yugentech.kasetto.game.PlayOptions
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -22,5 +23,12 @@ class SettingsViewModel(private val settings: SettingsDataStore) : ViewModel() {
 
     fun setControlsTheme(theme: ControlsTheme) {
         viewModelScope.launch { settings.setControlsTheme(theme) }
+    }
+
+    val playOptions: StateFlow<PlayOptions> = settings.playOptions
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), initialValue = PlayOptions())
+
+    fun updatePlayOptions(change: (PlayOptions) -> PlayOptions) {
+        viewModelScope.launch { settings.updatePlayOptions(change) }
     }
 }

@@ -18,6 +18,7 @@
 #ifndef LIBRETRODROID_LIBRETRODROID_H
 #define LIBRETRODROID_LIBRETRODROID_H
 
+#include <atomic>
 #include <functional>
 #include <jni.h>
 
@@ -135,6 +136,9 @@ public:
 
     void setAudioEnabled(bool enabled);
 
+    // Kasetto: how loud the game is, 0 (silent) to 1 (as the core plays it)
+    void setAudioVolume(float volume);
+
     void setShaderConfig(ShaderManager::Config shaderConfig);
 
     void setViewportAlignment(unsigned int viewportAlignment);
@@ -178,6 +182,8 @@ private:
 
     unsigned int frameSpeed = 1;
     bool audioEnabled = true;
+    std::atomic<float> audioVolume { 1.0f };
+    std::vector<int16_t> scaledAudio;
 
     // Run-ahead (Kasetto)
     unsigned int runAheadFrames = 0;

@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -69,20 +70,21 @@ import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.yugentech.kasetto.R
 import com.yugentech.kasetto.ui.components.AnimatedVectorIcon
-import com.yugentech.kasetto.ui.components.BlockColor
-import com.yugentech.kasetto.ui.components.BlockPadding
+import com.yugentech.kasetto.ui.components.ButtonStyle
+import com.yugentech.kasetto.ui.components.ComingSoonLabel
 import com.yugentech.kasetto.ui.components.ControlSize
 import com.yugentech.kasetto.ui.components.Gutter
-import com.yugentech.kasetto.ui.components.IconDisc
+import com.yugentech.kasetto.ui.components.Hairline
 import com.yugentech.kasetto.ui.components.KasettoShapes
 import com.yugentech.kasetto.ui.components.KasettoSheet
-import com.yugentech.kasetto.ui.components.SheetHeader
-import com.yugentech.kasetto.ui.components.ComingSoonLabel
-import com.yugentech.kasetto.ui.components.Hairline
 import com.yugentech.kasetto.ui.components.KasettoType
-import com.yugentech.kasetto.ui.components.PillButton
-import com.yugentech.kasetto.ui.components.PillStyle
-import com.yugentech.kasetto.ui.components.softFill
+import com.yugentech.kasetto.ui.components.SheetHeader
+import com.yugentech.kasetto.ui.components.SlabButton
+import com.yugentech.kasetto.ui.components.SubScreenScaffold
+import com.yugentech.kasetto.ui.components.raised
+import com.yugentech.kasetto.ui.components.sunk
+import com.yugentech.theme.LocalPalette
+import com.yugentech.theme.Tint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -260,10 +262,10 @@ fun MoreFromUsSheet(onDismiss: () -> Unit, onSeeAll: () -> Unit) {
                         )
                     }
                 }
-                PillButton(
+                SlabButton(
                     text = "See all features",
                     icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                    style = PillStyle.Secondary,
+                    style = ButtonStyle.Secondary,
                     onClick = {
                         // Slide the sheet away first, so it doesn't vanish under the new screen
                         scope
@@ -286,9 +288,9 @@ private fun SheetAppRow(app: SisterApp, index: Int, @Suppress("UNUSED_PARAMETER"
     Column(Modifier.fillMaxWidth()) {
         if (index > 0) Hairline()
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppIconTile(app, tileSize = 56.dp, corner = 18.dp)
+            AppIconTile(app, tileSize = 56.dp, corner = 12.dp)
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text(text = app.name, style = KasettoType.cardTitle)
+                Text(text = app.name, style = MaterialTheme.typography.titleLarge)
                 Text(
                     text = app.tagline,
                     style = MaterialTheme.typography.bodySmall,
@@ -298,7 +300,7 @@ private fun SheetAppRow(app: SisterApp, index: Int, @Suppress("UNUSED_PARAMETER"
             if (onGet == null) {
                 ComingSoonLabel()
             } else {
-                PillButton(text = "Get", onClick = onGet, size = ControlSize.Small)
+                SlabButton(text = "Get", onClick = onGet, size = ControlSize.Small)
             }
         }
     }
@@ -306,12 +308,12 @@ private fun SheetAppRow(app: SisterApp, index: Int, @Suppress("UNUSED_PARAMETER"
 
 /**
  * The full More from us screen, as Quill's: a short intro, then each app as a hero card with a
- * carousel of what it does, quiet star dividers between them, and a closing card for the family.
+ * carousel of what it does, and a closing card for the family.
  */
 @Composable
 fun MoreAppsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    com.yugentech.kasetto.ui.components.SubScreenScaffold(
+    SubScreenScaffold(
         title = "More from us",
         subtitle = null,
         onBack = onBack,
@@ -346,7 +348,6 @@ fun MoreAppsScreen(onBack: () -> Unit) {
                     )
                 }
                 item(key = "${app.name}-features") { FeatureCarousel(app.features, colorOffset = index) }
-                item(key = "${app.name}-divider") { StarDivider() }
             }
             item { ClosingCard() }
         }
@@ -355,13 +356,13 @@ fun MoreAppsScreen(onBack: () -> Unit) {
 
 @Composable
 private fun AppHero(app: SisterApp, onGet: (() -> Unit)?) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter.Block).clip(KasettoShapes.Block).background(softFill())) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter.Page).raised(KasettoShapes.Card)) {
         Row(
             modifier = Modifier.padding(16.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            AppIconTile(app, tileSize = 88.dp, corner = 24.dp)
+            AppIconTile(app, tileSize = 88.dp, corner = 16.dp)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Column {
                     Text(text = app.name, style = KasettoType.blockTitle)
@@ -375,7 +376,7 @@ private fun AppHero(app: SisterApp, onGet: (() -> Unit)?) {
                 if (onGet == null) {
                     ComingSoonLabel()
                 } else {
-                    PillButton(
+                    SlabButton(
                         text = "Get it on Play",
                         icon = Icons.AutoMirrored.Rounded.OpenInNew,
                         onClick = onGet,
@@ -390,23 +391,22 @@ private fun AppHero(app: SisterApp, onGet: (() -> Unit)?) {
 /** What an app does, as a row of cards; the colours rotate so neighbouring apps differ. */
 @Composable
 private fun FeatureCarousel(features: List<Feature>, colorOffset: Int) {
-    val tones =
-        listOf(BlockColor.Forest, BlockColor.Blossom, BlockColor.Lime, BlockColor.Ember)
-            .map { it.fill to it.ink }
     LazyRow(
-        contentPadding = PaddingValues(horizontal = Gutter.Block),
+        contentPadding = PaddingValues(horizontal = Gutter.Page),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         itemsIndexed(features) { i, feature ->
-            val (container, content) = tones[(i + colorOffset) % tones.size]
-            Box(Modifier.width(220.dp).height(176.dp).clip(KasettoShapes.Card).background(container)) {
+            // A palette each, turning so neighbouring apps differ
+            val tint = Tint.entries[(i + colorOffset) % Tint.entries.size].dark
+            val content = tint.ink
+            Box(Modifier.width(220.dp).height(176.dp).clip(KasettoShapes.Card).background(tint.raised)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconDisc(feature.icon, container = content.copy(alpha = 0.12f), tint = content)
-                    Text(text = feature.title, style = KasettoType.cardTitle, color = content)
+                    Icon(feature.icon, contentDescription = null, tint = tint.pale, modifier = Modifier.size(28.dp))
+                    Text(text = feature.title, style = MaterialTheme.typography.titleLarge, color = content)
                     Text(
                         text = feature.body,
                         style = MaterialTheme.typography.bodySmall,
-                        color = content.copy(alpha = 0.85f),
+                        color = tint.pale,
                         maxLines = 4,
                     )
                 }
@@ -415,31 +415,17 @@ private fun FeatureCarousel(features: List<Feature>, colorOffset: Int) {
     }
 }
 
-/** A quiet break between apps: two hairlines with a small star between them. */
-@Composable
-private fun StarDivider() {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = Gutter.Page),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Hairline(Modifier.weight(1f))
-        Text("✦", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.outline)
-        Hairline(Modifier.weight(1f))
-    }
-}
-
 /** One card for the whole family, Kasetto included. */
 @Composable
 private fun ClosingCard() {
-    val onContainer = BlockColor.Flame.ink
-    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter.Block).clip(KasettoShapes.Block).background(BlockColor.Flame.fill)) {
+    val palette = LocalPalette.current
+    Box(Modifier.fillMaxWidth().padding(horizontal = Gutter.Page).sunk(KasettoShapes.Card)) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(BlockPadding),
+            modifier = Modifier.fillMaxWidth().padding(22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 listOf(
                         Icons.Outlined.SportsEsports to "Kasetto",
                         Icons.Outlined.AutoStories to "Quill",
@@ -449,13 +435,13 @@ private fun ClosingCard() {
                         Icons.Outlined.LunchDining to "Ryori",
                     )
                     .forEach { (icon, name) ->
-                        IconDisc(icon, container = onContainer.copy(alpha = 0.12f), tint = onContainer, contentDescription = name)
+                        Icon(icon, contentDescription = name, tint = palette.pale, modifier = Modifier.size(26.dp))
                     }
             }
             Text(
                 text = "Play. Read. Focus. Track. Learn. Cook.",
                 style = KasettoType.blockTitle,
-                color = onContainer,
+                color = palette.ink,
                 textAlign = TextAlign.Center,
             )
             Text(
@@ -463,7 +449,7 @@ private fun ClosingCard() {
                     "Kasetto, Quill, Sessions, Mynt, Hajime and Ryori are made by YugenTech: " +
                         "small, thoughtful apps built to make everyday moments a little calmer.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = onContainer.copy(alpha = 0.8f),
+                color = palette.pale,
                 textAlign = TextAlign.Center,
             )
         }

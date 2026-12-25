@@ -1,34 +1,24 @@
 package com.yugentech.kasetto.ui.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,136 +29,98 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yugentech.kasetto.library.Game
-import androidx.compose.ui.graphics.Color
-import com.yugentech.kasetto.ui.components.ControlSize
-import com.yugentech.kasetto.ui.components.GameArt
-import com.yugentech.kasetto.ui.components.Gutter
-import com.yugentech.kasetto.ui.components.SectionGap
-import com.yugentech.kasetto.ui.components.RoundButton
+import com.yugentech.kasetto.ui.components.Hairline
+import com.yugentech.kasetto.ui.components.IconKey
+import com.yugentech.kasetto.ui.components.KasettoType
 import com.yugentech.kasetto.ui.components.StateLayout
-import com.yugentech.kasetto.ui.components.softFill
+import com.yugentech.theme.LocalPalette
 
-private enum class SearchView {
-    Prompt,
-    NoResults,
-    Results,
-}
-
-/** Search over the whole page: back, a pill field that's focused straight away, then results. */
+/** Search over the whole page: what you type is set as large as the names it finds. */
 @Composable
 internal fun SearchPage(
     games: List<Game>,
-    bottomPadding: androidx.compose.ui.unit.Dp,
+    timeByGame: Map<String, Long>,
+    bottomPadding: Dp,
     onClose: () -> Unit,
     onPlay: (Game) -> Unit,
-    onDetails: (Game) -> Unit,
+    onOpen: (Game) -> Unit,
 ) {
+    val palette = LocalPalette.current
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
     fun close() {
         focusManager.clearFocus()
-        query = ""
         onClose()
     }
     BackHandler { close() }
     LaunchedEffect(Unit) { focus.requestFocus() }
 
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(colors.background).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = Gutter.Page, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Close search", onClick = ::close)
-            Spacer(Modifier.width(10.dp))
-            Row(
-                Modifier.weight(1f).height(ControlSize.Medium.height).clip(CircleShape).background(softFill()).padding(start = 18.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.Search, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f)) {
-                    if (query.isEmpty()) {
-                        Text("Search your games", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
-                    }
-                    BasicTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    )
-                }
-                if (query.isNotEmpty()) {
-                    RoundButton(
-                        Icons.Rounded.Close,
-                        "Clear",
-                        onClick = { query = "" },
-                        size = ControlSize.Small.height - 4.dp,
-                        container = Color.Transparent,
-                    )
-                }
+    Column(Modifier.fillMaxSize().background(palette.base).statusBarsPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(start = 9.dp, end = 9.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconKey(Icons.AutoMirrored.Rounded.ArrowBack, "Close search", onClick = ::close)
+            Box(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                if (query.isEmpty()) Text("Find a game", style = KasettoType.rowTitle, color = palette.pale.copy(alpha = 0.6f))
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    textStyle = KasettoType.rowTitle.copy(color = palette.ink),
+                    cursorBrush = SolidColor(palette.accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Find a game" },
+                )
             }
+            if (query.isNotEmpty()) IconKey(Icons.Rounded.Close, "Clear", onClick = { query = "" })
         }
+        Hairline(Modifier.padding(top = 8.dp))
 
         val results =
             remember(query, games) {
                 val q = query.trim()
                 if (q.isEmpty()) emptyList()
                 else
-                    games.filter {
-                        it.title.contains(q, ignoreCase = true) ||
-                            it.system.label.contains(q, ignoreCase = true) ||
-                            it.system.title.contains(q, ignoreCase = true)
+                    games
+                        .filter {
+                            it.title.contains(q, ignoreCase = true) ||
+                                it.system.label.contains(q, ignoreCase = true) ||
+                                it.system.title.contains(q, ignoreCase = true)
+                        }
+                        // Names that start with it before names that only have it somewhere
+                        .sortedWith(compareBy({ !it.title.startsWith(q, ignoreCase = true) }, { it.title.lowercase() }))
+            }
+        when {
+            query.isBlank() -> StateLayout("By name or console", "Try part of a title, or \"SNES\" for everything on it.")
+            results.isEmpty() -> StateLayout("Nothing by that name", "None of your games match \"${query.trim()}\".")
+            else -> {
+                val most = results.maxOf { timeByGame[it.id] ?: 0L }.coerceAtLeast(1L)
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding + 24.dp)) {
+                    items(results, key = { it.id }) { game ->
+                        val time = timeByGame[game.id] ?: 0L
+                        GameRow(
+                            game = game,
+                            time = time,
+                            share = time.toFloat() / most,
+                            onClick = {
+                                focusManager.clearFocus()
+                                onOpen(game)
+                            },
+                            onLongClick = { onPlay(game) },
+                            modifier = Modifier.animateItem(),
+                        )
                     }
-            }
-        val view =
-            when {
-                query.isBlank() -> SearchView.Prompt
-                results.isEmpty() -> SearchView.NoResults
-                else -> SearchView.Results
-            }
-        AnimatedContent(
-            targetState = view,
-            transitionSpec = { fadeIn(tween(250, delayMillis = 100)) togetherWith fadeOut(tween(100)) },
-            label = "searchView",
-            modifier = Modifier.fillMaxSize(),
-        ) { target ->
-            when (target) {
-                SearchView.Prompt ->
-                    StateLayout(
-                        art = GameArt.Search,
-                        title = "Find a game",
-                        message = "Search by title, or by console: try \"SNES\".",
-                    )
-                SearchView.NoResults ->
-                    StateLayout(
-                        art = GameArt.Ghost,
-                        title = "No games found",
-                        message = "Nothing on your shelf matches \"${query.trim()}\".",
-                    )
-                SearchView.Results ->
-                    GameGrid(
-                        games = results,
-                        onGameClick = {
-                            focusManager.clearFocus()
-                            onPlay(it)
-                        },
-                        onGameLongClick = onDetails,
-                        contentPadding = PaddingValues(start = Gutter.Page, end = Gutter.Page, top = 8.dp, bottom = bottomPadding + SectionGap),
-                    )
+                }
             }
         }
     }

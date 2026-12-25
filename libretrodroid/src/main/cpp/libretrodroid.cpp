@@ -15,6 +15,8 @@
  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <jni.h>
 
@@ -281,6 +283,7 @@ void LibretroDroid::create(
     immersiveModeEnabled = GLESVersion >= 3 && immersiveModeConfig.has_value();
     this->immersiveModeConfig = immersiveModeConfig.value_or(ImmersiveMode::Config{});
     audioEnabled = true;
+    audioVolume = 1.0f;
     frameSpeed = 1;
 
     core = std::make_unique<Core>(soFilePath);
@@ -631,6 +634,10 @@ void LibretroDroid::setAudioEnabled(bool enabled) {
     audioEnabled = enabled;
 }
 
+void LibretroDroid::setAudioVolume(float volume) {
+    audioVolume = std::clamp(volume, 0.0f, 1.0f);
+}
+
 void LibretroDroid::setShaderConfig(ShaderManager::Config shaderConfig) {
     fragmentShaderConfig = std::move(shaderConfig);
     if (video) {
@@ -657,7 +664,17 @@ void LibretroDroid::handleVideoRefresh(
 
 size_t LibretroDroid::handleAudioCallback(const int16_t *data, size_t frames) {
     if (audio && audioEnabled && !suppressAudio) {
-        audio->write(data, frames);
+        float volume = audioVolume;
+        if (volume >= 1.0f) {
+            audio->write(data, frames);
+        } else {
+            // Only ever called on the emulation thread, so the buffer can be reused
+            scaledAudio.resize(frames * 2);
+            for (size_t i = 0; i < frames * 2; i++) {
+                scaledAudio[i] = (int16_t) std::lround((float) data[i] * volume);
+            }
+            audio->write(scaledAudio.data(), frames);
+        }
     }
     return frames;
 }

@@ -1,12 +1,16 @@
 package com.yugentech.kasetto.game
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
 import android.util.Log
 import androidx.core.content.edit
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.ShaderConfig
 import com.yugentech.kasetto.BuildConfig
 import com.yugentech.kasetto.GameSystem
+import com.yugentech.kasetto.library.Cheat
+import com.yugentech.kasetto.library.CheatStore
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.Deflater
@@ -48,6 +52,7 @@ class GameSession(
     private val statesDir = File(context.filesDir, "states/${system.name}").apply { mkdirs() }
     private val sramFile = File(savesDir, "$baseName.srm")
     private val prefs = context.getSharedPreferences("game", Context.MODE_PRIVATE)
+    private val cheatStore = CheatStore(context)
     private lateinit var view: GLRetroView
 
     /** Hands over the view once it's built (it needs [initialSram] first). */
@@ -70,14 +75,17 @@ class GameSession(
         sramFile.takeIf { it.exists() }?.readBytes()?.also { lastSram = it }
 
     /**
-     * Called on the first frame. Picks up from the last "Save and exit" if there is one, and
-     * starts the background jobs. Returns true when it resumed.
+     * Called on the first frame. Starts from the state in [slot] if one was asked for, otherwise
+     * from the last "Save and exit" if there is one, and starts the background jobs. Returns true
+     * when it picked up from somewhere.
      */
-    suspend fun onFirstFrame(): Boolean {
+    suspend fun onFirstFrame(slot: Int? = null): Boolean {
         isReady = true
         applySettings()
         startSramAutosave()
         startRewindCapture()
+        if (cheats.any { it.enabled }) applyCheats()
+        if (slot != null) return loadState(slot)
         return resumeStateFile().takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
     }
 
@@ -111,7 +119,35 @@ class GameSession(
     /** When each manual slot (1-4) was saved, or null if empty. */
     fun slotSavedAt(slot: Int): Long? = slotFile(slot).takeIf { it.exists() }?.lastModified()
 
-    suspend fun saveState(slot: Int): Boolean = saveStateFile(slotFile(slot))
+    /** Saves to [slot], with [picture] of the moment to know it by. */
+    suspend fun saveState(slot: Int, picture: Bitmap?): Boolean {
+        val saved = saveStateFile(slotFile(slot))
+        if (saved) withContext(Dispatchers.IO) { savePicture(slot, picture) }
+        return saved
+    }
+
+    /** The picture saved with [slot], if there is one. */
+    fun slotPicture(slot: Int): File? = pictureFile(slot).takeIf { it.exists() }
+
+    /** Keeps [picture] as how the game looked when it was last paused, for the library. */
+    fun keepScreen(picture: Bitmap) {
+        scope.launch(Dispatchers.IO) { writePicture(File(statesDir, "$baseName.screen.webp"), picture) }
+    }
+
+    private fun savePicture(slot: Int, picture: Bitmap?) = writePicture(pictureFile(slot), picture)
+
+    @Suppress("DEPRECATION")
+    private fun writePicture(file: File, picture: Bitmap?) {
+        file.delete()
+        if (picture == null) return
+        val format =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Bitmap.CompressFormat.WEBP_LOSSY
+            else Bitmap.CompressFormat.WEBP
+        runCatching { file.outputStream().use { picture.compress(format, 85, it) } }
+            .onFailure { file.delete() }
+    }
+
+    private fun pictureFile(slot: Int) = File(statesDir, "$baseName.state$slot.webp")
 
     suspend fun loadState(slot: Int): Boolean =
         slotFile(slot).takeIf { it.exists() }?.let { loadStateFile(it) } ?: false
@@ -150,6 +186,48 @@ class GameSession(
 
     // endregion
 
+    // region Cheats
+
+    /** This game's cheats, on and off. */
+    var cheats: List<Cheat> = cheatStore.load(system, baseName)
+        private set
+
+    fun toggleCheat(index: Int) {
+        cheats = cheats.mapIndexed { i, cheat -> if (i == index) cheat.copy(enabled = !cheat.enabled) else cheat }
+        cheatStore.save(system, baseName, cheats)
+        applyCheats()
+    }
+
+    private fun applyCheats() {
+        if (!isReady) return
+        val codes = cheats.filter { it.enabled }.map { it.code }
+        scope.launch(Dispatchers.IO) {
+            runCatching { view.setCheats(codes) }.onFailure { Log.e(TAG, "Couldn't apply the cheats", it) }
+        }
+    }
+
+    // endregion
+
+    // region Sound
+
+    /** How loud games play, in percent, on top of the phone's own volume. */
+    var volume: Int = prefs.getInt(KEY_VOLUME, 100).coerceIn(0, 100)
+        private set
+
+    fun changeVolume(percent: Int) {
+        volume = percent.coerceIn(0, 100)
+        prefs.edit { putInt(KEY_VOLUME, volume) }
+        applyVolume()
+    }
+
+    private fun applyVolume() {
+        view.audioEnabled = volume > 0
+        // Loudness is heard on a curve, so half way along the scale sounds about half as loud
+        view.audioVolume = (volume / 100f).let { it * it }
+    }
+
+    // endregion
+
     // region Speed: fast-forward and rewind
 
     /** The chosen speed (1x-4x), from the menu. */
@@ -163,8 +241,8 @@ class GameSession(
     var isRewindEnabled: Boolean = prefs.getBoolean(KEY_REWIND, true)
         private set
 
-    fun cycleSpeed() {
-        speed = if (speed >= MAX_SPEED) 1 else speed + 1
+    fun changeSpeed(to: Int) {
+        speed = to.coerceIn(1, MAX_SPEED)
         applySpeed()
     }
 
@@ -191,7 +269,7 @@ class GameSession(
         rewindHeld = held
         rewindJob?.cancel()
         if (!held) {
-            view.audioEnabled = true
+            applyVolume()
             return
         }
         // Rewound audio is noise, so it's muted until the button is let go
@@ -284,6 +362,7 @@ class GameSession(
     private fun applySettings() {
         view.shader = filter.shader
         view.runAheadFrames = runAhead
+        applyVolume()
         applySpeed()
     }
 
@@ -298,9 +377,10 @@ class GameSession(
 
     companion object {
         private const val TAG = "KasettoSession"
+        private const val KEY_VOLUME = "volume"
         private const val KEY_REWIND = "rewind_enabled"
         private const val SRAM_INTERVAL_MS = 10_000L
-        private const val MAX_SPEED = 4
+        const val MAX_SPEED = 4
         private const val MAX_RUN_AHEAD = 2
         private const val HOLD_SPEED = 3
         private const val REWIND_CAPTURE_MS = 200L

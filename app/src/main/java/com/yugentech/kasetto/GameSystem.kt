@@ -179,6 +179,10 @@ enum class GameSystem(
     val usesL2R2: Boolean
         get() = buttons.any { it.retro == RetroButton.L2 || it.retro == RetroButton.R2 }
 
+    /** Whether the console's pad has analog sticks. */
+    val hasSticks: Boolean
+        get() = controllerType != null
+
     /** Start, and Select when the console has one. */
     val menuButtons: List<SystemButton>
         get() =

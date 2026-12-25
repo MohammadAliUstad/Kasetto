@@ -24,10 +24,9 @@ data class PlayStats(
     val gamesTotal: Int,
     /** All the time each game has been played, by game id. */
     val timeByGame: Map<String, Long> = emptyMap(),
+    /** Time played on each day of this week. */
+    val timeByDay: Map<DayOfWeek, Long> = emptyMap(),
 ) {
-    val libraryPlayedShare: Float
-        get() = if (gamesTotal == 0) 0f else gamesPlayed.toFloat() / gamesTotal
-
     companion object {
         fun of(
             sessions: List<PlaySession>,
@@ -66,6 +65,8 @@ data class PlayStats(
                 gamesTotal = games.size,
                 timeByGame =
                     sessions.groupBy { it.gameId }.mapValues { (_, list) -> list.sumOf { it.durationMs } },
+                timeByDay =
+                    thisWeek.entries.associate { (date, list) -> date.dayOfWeek to list.sumOf { it.durationMs } },
             )
         }
     }

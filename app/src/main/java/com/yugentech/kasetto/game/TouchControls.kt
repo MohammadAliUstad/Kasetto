@@ -1,408 +1,308 @@
 package com.yugentech.kasetto.game
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathOperation
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.yugentech.kasetto.FaceLayout
 import com.yugentech.kasetto.GameSystem
 import com.yugentech.kasetto.SystemButton
 import com.yugentech.kasetto.input.RetroButton
+import com.yugentech.theme.LocalPalette
+import com.yugentech.theme.Palette
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** The chosen theme's colours for everything but the face buttons, which ask the theme themselves. */
-private val LocalControlColors = staticCompositionLocalOf { ControlsTheme.Default.control() }
+/** Everything a piece of the controls needs: who to press, for which console, and how it's painted. */
+private class Pad(val emulator: Emulator, val system: GameSystem, val theme: ControlsTheme, palette: Palette, val stick: Boolean) {
+    val control = theme.control(palette)
+    val faces = system.faceButtons.mapIndexed { i, button -> theme.face(palette, system, button.label, i) }
+
+    fun press(button: SystemButton, down: Boolean) = emulator.press(0, button.retro, down)
+
+    /** L (and L2) or R (and R2), the outer one first on the left. */
+    fun shoulders(left: Boolean): List<SystemButton> {
+        val front = system.shoulderButtons.getOrNull(if (left) 0 else 1)
+        val back =
+            if (system.usesL2R2) system.controllerButtons.firstOrNull { it.retro == if (left) RetroButton.L2 else RetroButton.R2 }
+            else null
+        return (if (left) listOf(back, front) else listOf(front, back)).filterNotNull()
+    }
+}
+
+/** The width a side's controls are laid out in, and the height both layouts need, at full size. */
+private val SIDE = 158.dp
+private val WIDE_HEIGHT = 372.dp
+private val UPRIGHT_WIDTH = 384.dp
 
 /**
  * Controls on screen, for playing without a controller. Always player 1. The face buttons,
- * shoulders and Select follow [system]. Rewind sits beside L and fast-forward beside R; both
- * work while held, like the triggers on a controller.
+ * shoulders and Select follow [system]. Upright, they have the case under the picture; on its
+ * side, the case either side of it. Rewind and fast-forward work while held, like the triggers
+ * on a controller.
  */
 @Composable
 fun TouchControls(
     emulator: Emulator,
     system: GameSystem,
-    onMenu: () -> Unit,
-    onFastForward: (Boolean) -> Unit = {},
-    onRewind: (Boolean) -> Unit = {},
-    theme: ControlsTheme = ControlsTheme.Default,
-) {
-    CompositionLocalProvider(LocalControlColors provides theme.control()) {
-        Controls(emulator, system, onMenu, onFastForward, onRewind, theme)
-    }
-}
-
-@Composable
-private fun Controls(
-    emulator: Emulator,
-    system: GameSystem,
+    frame: PictureFrame,
     onMenu: () -> Unit,
     onFastForward: (Boolean) -> Unit,
     onRewind: (Boolean) -> Unit,
     theme: ControlsTheme,
+    options: PlayOptions,
 ) {
-    // Side padding kept tight: in landscape the controls live in the margins beside the picture,
-    // which for an 8:7 SNES picture on a phone are under 200dp wide
-    Box(
-        modifier =
-            Modifier.fillMaxSize()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
-    ) {
-        // Consoles whose games read L2 and R2 (the PlayStation) get them as a second pill above
-        // each shoulder, as they sit behind L1 and R1 on the pad. Narrower pills then, so both
-        // rows still fit in the margin beside a 4:3 picture.
-        val secondShoulders =
-            if (system.usesL2R2) {
-                listOf(RetroButton.L2, RetroButton.R2).map { retro ->
-                    system.controllerButtons.firstOrNull { it.retro == retro }
+    val palette = LocalPalette.current
+    val pad =
+        remember(emulator, system, theme, palette, options.touchStick) {
+            Pad(emulator, system, theme, palette, options.touchStick && system.hasSticks)
+        }
+    val density = LocalDensity.current
+    val strength = Modifier.alpha(options.strength / 100f)
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val screenWidth = maxWidth
+        val screenHeight = maxHeight
+        // At one size whatever the phone's text size, as the keys don't grow with it
+        fun scaled(scale: Float) = Density(density.density * scale, 1f)
+
+        if (frame.upright) {
+            val top = with(density) { frame.surround.top.toDp() }
+            val under = with(density) { frame.surround.bottom.toDp() }
+            Row(Modifier.fillMaxWidth().offset(y = top - 52.dp).padding(horizontal = 10.dp)) {
+                HoldKey(Icons.Rounded.FastRewind, "Rewind", onRewind)
+                HoldKey(Icons.Rounded.FastForward, "Fast forward", onFastForward)
+                Spacer(Modifier.weight(1f))
+                PauseKey(onMenu)
+            }
+            val needed = if (system.shoulderButtons.isEmpty()) 316.dp else 366.dp
+            // As big as asked for, but never so big that the two sides or the rows meet
+            val scale = minOf(options.size.scale, screenWidth / UPRIGHT_WIDTH, (screenHeight - under) / needed)
+            CompositionLocalProvider(LocalDensity provides scaled(scale)) {
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height((screenHeight - under) / scale).then(strength)) {
+                    UprightControls(pad)
                 }
-            } else {
-                listOf(null, null)
             }
-        val shoulderWidth = if (system.usesL2R2) 84.dp else 110.dp
-
-        Row(
-            modifier = Modifier.align(Alignment.TopStart),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            ShoulderStack(
-                back = secondShoulders[0],
-                front = system.shoulderButtons.getOrNull(0),
-                width = shoulderWidth,
-                emulator = emulator,
-            )
-            HoldIconButton(Icons.Rounded.FastRewind, "Rewind", onRewind)
-        }
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            HoldIconButton(Icons.Rounded.FastForward, "Fast-forward", onFastForward)
-            ShoulderStack(
-                back = secondShoulders[1],
-                front = system.shoulderButtons.getOrNull(1),
-                width = shoulderWidth,
-                emulator = emulator,
-            )
-            PauseButton(onMenu = onMenu)
-        }
-
-        DPad(
-            modifier = Modifier.align(Alignment.BottomStart),
-            onDirection = { x, y -> emulator.dpad(0, x.toFloat(), y.toFloat()) },
-        )
-
-        FaceButtons(
-            system = system,
-            emulator = emulator,
-            theme = theme,
-            modifier = Modifier.align(Alignment.BottomEnd),
-        )
-
-        // Select and Start sit in the side margins under the shoulders, not over the picture:
-        // the first on the left, the last (or the only one) on the right
-        val menuButtons = system.menuButtons.reversed()
-        menuButtons.forEachIndexed { index, button ->
-            val left = menuButtons.size > 1 && index == 0
-            PillButton(
-                label = button.label.uppercase(),
-                modifier =
-                    Modifier.align(if (left) Alignment.TopStart else Alignment.TopEnd)
-                        // Below the shoulder pills, one row lower when there are two of them
-                        .padding(top = if (system.usesL2R2) 100.dp else 58.dp),
-            ) {
-                emulator.press(0, button.retro, it)
+        } else {
+            val margin = with(density) { frame.surround.left.toDp() }
+            val fit = (margin - 12.dp) / SIDE
+            // Shrinks to stay beside the picture, but not so small it's hard to hit: from there,
+            // and when large is asked for, it reaches over the picture's edge
+            val beside = if (options.size == ControlsSize.LARGE) options.size.scale else minOf(options.size.scale, fit.coerceAtLeast(0.8f))
+            val scale = minOf(beside, screenHeight / WIDE_HEIGHT)
+            Row(Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 8.dp)) {
+                HoldKey(Icons.Rounded.FastRewind, "Rewind", onRewind)
+                HoldKey(Icons.Rounded.FastForward, "Fast forward", onFastForward)
+            }
+            PauseKey(onMenu, Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 8.dp))
+            CompositionLocalProvider(LocalDensity provides scaled(scale)) {
+                val column = maxOf(margin / scale, SIDE + 12.dp)
+                Box(Modifier.align(Alignment.TopStart).width(column).fillMaxHeight().then(strength)) { WideSide(pad, left = true) }
+                Box(Modifier.align(Alignment.TopEnd).width(column).fillMaxHeight().then(strength)) { WideSide(pad, left = false) }
             }
         }
+    }
+}
 
+/** Under the picture: shoulders along the top, D-pad and keys, then Select and Start. */
+@Composable
+private fun BoxScope.UprightControls(pad: Pad) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 18.dp, bottom = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (pad.system.shoulderButtons.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Shoulders(pad, left = true)
+                Shoulders(pad, left = false)
+            }
+        }
+        Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            LeftPad(pad, 172.dp)
+            FaceKeys(pad, wide = false, modifier = Modifier.padding(end = 6.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            pad.system.menuButtons.reversed().forEach { MenuKey(pad, it) }
+        }
+    }
+}
+
+/** One side of the case with the phone on its side: shoulder, D-pad or keys, then Select or Start. */
+@Composable
+private fun BoxScope.WideSide(pad: Pad, left: Boolean) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 4.dp).padding(top = 60.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Shoulders(pad, left)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (left) LeftPad(pad, 144.dp) else FaceKeys(pad, wide = true)
+        }
+        // Select on the left when the console has one, Start always on the right
+        val menu = pad.system.menuButtons
+        val button = if (left) menu.getOrNull(1) else menu.first()
+        if (button != null) MenuKey(pad, button) else Spacer(Modifier.height(42.dp))
     }
 }
 
 @Composable
-private fun FaceButtons(system: GameSystem, emulator: Emulator, theme: ControlsTheme, modifier: Modifier = Modifier) {
-    val buttons = system.faceButtons
-    fun colors(index: Int) = theme.face(system, buttons[index].label, index)
-    when (system.faceLayout) {
-        // Second button higher, on a slight diagonal, as on the NES and Game Boy
-        FaceLayout.TWO ->
-            Box(modifier = modifier.size(width = 190.dp, height = 150.dp)) {
-                RoundButton(
-                    label = buttons[0].label,
-                    colors = colors(0),
-                    modifier = Modifier.align(Alignment.BottomStart),
-                    onPress = { emulator.press(0, buttons[0].retro, it) },
-                )
-                RoundButton(
-                    label = buttons[1].label,
-                    colors = colors(1),
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    onPress = { emulator.press(0, buttons[1].retro, it) },
-                )
+private fun Shoulders(pad: Pad, left: Boolean) {
+    val buttons = pad.shoulders(left)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        buttons.forEach { button ->
+            Pressable(button.label, onPress = { pad.press(button, it) }) { pressed ->
+                SlabKey(button.label, pad.control, width = if (buttons.size > 1) 66.dp else 116.dp, height = 42.dp, isPressed = pressed)
             }
+        }
+    }
+}
 
-        // A, B, C rising to the right, as on the Genesis pad
-        FaceLayout.THREE ->
-            Box(modifier = modifier.size(width = 260.dp, height = 160.dp)) {
-                RoundButton(
-                    label = buttons[0].label,
-                    colors = colors(0),
-                    modifier = Modifier.align(Alignment.BottomStart),
-                    onPress = { emulator.press(0, buttons[0].retro, it) },
-                )
-                RoundButton(
-                    label = buttons[1].label,
-                    colors = colors(1),
-                    modifier = Modifier.align(Alignment.Center),
-                    onPress = { emulator.press(0, buttons[1].retro, it) },
-                )
-                RoundButton(
-                    label = buttons[2].label,
-                    colors = colors(2),
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    onPress = { emulator.press(0, buttons[2].retro, it) },
-                )
-            }
+@Composable
+private fun MenuKey(pad: Pad, button: SystemButton) {
+    Pressable(button.label, onPress = { pad.press(button, it) }) { pressed ->
+        SlabKey(button.label, pad.control, width = 96.dp, height = 42.dp, isPressed = pressed)
+    }
+}
 
+@Composable
+private fun LeftPad(pad: Pad, size: Dp) {
+    if (pad.stick) Stick(pad.control, size) { x, y -> pad.emulator.leftStick(0, x, y) }
+    else DPad(pad.control, size) { x, y -> pad.emulator.dpad(0, x.toFloat(), y.toFloat()) }
+}
+
+/** The face buttons where the console has them; [wide] is the narrower layout beside the picture. */
+@Composable
+private fun FaceKeys(pad: Pad, wide: Boolean, modifier: Modifier = Modifier) {
+    val places: List<Pair<Dp, Dp>>
+    val key: Dp
+    val width: Dp
+    val height: Dp
+    when (pad.system.faceLayout) {
+        // The second higher, as on the NES and Game Boy
+        FaceLayout.TWO -> {
+            key = 66.dp
+            width = 146.dp
+            height = 126.dp
+            places = listOf(0.dp to 60.dp, 80.dp to 0.dp)
+        }
+        // A, B, C rising steeply to the right, so all three stay clear of the picture
+        FaceLayout.THREE -> {
+            key = if (wide) 52.dp else 62.dp
+            width = if (wide) 146.dp else 162.dp
+            height = if (wide) 170.dp else 186.dp
+            val across = (width - key) / 2
+            val up = (height - key) / 2
+            places = listOf(0.dp to up * 2, across to up, across * 2 to 0.dp)
+        }
         // Left, bottom, top, right, as on the SNES pad
-        FaceLayout.DIAMOND ->
-            // Sized to fit the margin beside an 8:7 picture, with smaller buttons to match
-            Box(modifier = modifier.size(172.dp)) {
-                val places =
-                    listOf(
-                        Alignment.CenterStart,
-                        Alignment.BottomCenter,
-                        Alignment.TopCenter,
-                        Alignment.CenterEnd,
-                    )
-                buttons.zip(places).forEachIndexed { index, (button, place) ->
-                    RoundButton(
-                        label = button.label,
-                        colors = colors(index),
-                        modifier = Modifier.align(place),
-                        size = 62.dp,
-                        onPress = { emulator.press(0, button.retro, it) },
-                    )
+        FaceLayout.DIAMOND -> {
+            key = if (wide) 50.dp else 56.dp
+            val side = if (wide) 152.dp else 170.dp
+            width = side
+            height = side
+            val far = side - key
+            places = listOf(0.dp to far / 2, far / 2 to far, far / 2 to 0.dp, far to far / 2)
+        }
+    }
+    Box(modifier.size(width, height)) {
+        pad.system.faceButtons.forEachIndexed { index, button ->
+            val (x, y) = places[index]
+            Pressable(button.label, onPress = { pad.press(button, it) }, modifier = Modifier.offset(x, y)) { pressed ->
+                FaceKey(button.label, pad.faces[index], key, pressed)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PauseKey(onMenu: () -> Unit, modifier: Modifier = Modifier) {
+    ToolKey(Icons.Rounded.Pause, "Pause", modifier) { if (it) onMenu() }
+}
+
+/** A small tool that works while held: [onHold] gets true on touch, false on release. */
+@Composable
+private fun HoldKey(icon: ImageVector, label: String, onHold: (Boolean) -> Unit) = ToolKey(icon, label, onPress = onHold)
+
+@Composable
+private fun ToolKey(icon: ImageVector, label: String, modifier: Modifier = Modifier, onPress: (Boolean) -> Unit) {
+    val palette = LocalPalette.current
+    Pressable(label, onPress, modifier.size(48.dp)) { pressed ->
+        Icon(icon, contentDescription = null, tint = if (pressed) palette.accent else palette.ink, modifier = Modifier.size(28.dp))
+    }
+}
+
+/** Something held down with a finger: [onPress] gets true when it's touched and false when it's let go. */
+@Composable
+private fun Pressable(label: String, onPress: (Boolean) -> Unit, modifier: Modifier = Modifier, content: @Composable (Boolean) -> Unit) {
+    val view = LocalView.current
+    val press by rememberUpdatedState(onPress)
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, spring(Spring.DampingRatioNoBouncy, 1200f), label = "keyScale")
+    Box(
+        modifier
+            .semantics { contentDescription = label }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    press(true)
+                    try {
+                        // Held until every finger on this button lifts (or the gesture is cancelled)
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        pressed = false
+                        press(false)
+                    }
                 }
             }
-    }
-}
-
-/** A shoulder pill, with the button behind it ([back], L2 or R2) stacked above when there is one. */
-@Composable
-private fun ShoulderStack(
-    back: SystemButton?,
-    front: SystemButton?,
-    width: Dp,
-    emulator: Emulator,
-) {
-    if (back == null && front == null) return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOfNotNull(back, front).forEach { button ->
-            PillButton(
-                label = button.label,
-                width = width,
-                onPress = { emulator.press(0, button.retro, it) },
-            )
-        }
-    }
-}
-
-/** The pause button: the app's pause glyph on a frosted disc, opening the menu on touch. */
-@Composable
-private fun PauseButton(modifier: Modifier = Modifier, onMenu: () -> Unit) {
-    val view = LocalView.current
-    var pressed by remember { mutableStateOf(false) }
-    val c = LocalControlColors.current
-    Box(
-        modifier =
-            modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(if (pressed) c.pressed else c.fill)
-                .border(1.5.dp, c.rim, CircleShape)
-                .pressable(
-                    onPress = { down ->
-                        if (down) {
-                            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                            onMenu()
-                        }
-                    },
-                    onChange = { pressed = it },
-                ),
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.Pause, contentDescription = "Pause", tint = c.label)
-    }
-}
-
-/** A small round button that works while held: [onHold] gets true on touch, false on release. */
-@Composable
-private fun HoldIconButton(icon: ImageVector, label: String, onHold: (Boolean) -> Unit) {
-    val view = LocalView.current
-    var pressed by remember { mutableStateOf(false) }
-    val c = LocalControlColors.current
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(0.5f, 800f), label = "holdScale")
-    Box(
-        modifier =
-            Modifier.size(44.dp)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(if (pressed) c.pressed else c.fill)
-                .border(1.5.dp, c.rim, CircleShape)
-                .pressable(
-                    onPress = {
-                        if (it) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onHold(it)
-                    },
-                    onChange = { pressed = it },
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = label, tint = c.label, modifier = Modifier.size(22.dp))
-    }
-}
-
-/** Calls [onPress] with true when touched and false when let go. */
-private fun Modifier.pressable(onPress: (Boolean) -> Unit, onChange: (Boolean) -> Unit): Modifier =
-    pointerInput(Unit) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            onChange(true)
-            onPress(true)
-            // Held until every finger on this button lifts (or the gesture is cancelled)
-            do {
-                val event = awaitPointerEvent()
-            } while (event.changes.any { it.pressed })
-            onChange(false)
-            onPress(false)
-        }
-    }
-
-@Composable
-private fun RoundButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    size: Dp = 76.dp,
-    colors: ButtonColors? = null,
-    onPress: (Boolean) -> Unit,
-) {
-    val view = LocalView.current
-    var pressed by remember { mutableStateOf(false) }
-    val c = colors ?: LocalControlColors.current
-    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, spring(0.5f, 800f), label = "faceScale")
-    Box(
-        modifier =
-            modifier
-                .size(size)
-                .graphicsLayer {
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .clip(CircleShape)
-                .background(if (pressed) c.pressed else c.fill)
-                .border(2.dp, c.rim, CircleShape)
-                .pressable(
-                    onPress = {
-                        if (it) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onPress(it)
-                    },
-                    onChange = { pressed = it },
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = c.label,
-            fontSize = if (size < 70.dp) 22.sp else 26.sp,
-            fontWeight = FontWeight.ExtraBold,
-        )
-    }
-}
-
-@Composable
-private fun PillButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    width: Dp = 84.dp,
-    onPress: (Boolean) -> Unit,
-) {
-    val view = LocalView.current
-    var pressed by remember { mutableStateOf(false) }
-    val c = LocalControlColors.current
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier =
-            modifier
-                .size(width = width, height = 34.dp)
-                .clip(shape)
-                .background(if (pressed) c.pressed else c.fill)
-                .border(1.5.dp, c.rim, shape)
-                .pressable(
-                    onPress = {
-                        if (it) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onPress(it)
-                    },
-                    onChange = { pressed = it },
-                ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, color = c.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        content(pressed)
     }
 }
 
@@ -411,28 +311,27 @@ private fun PillButton(
  * Reports each axis as -1, 0 or 1.
  */
 @Composable
-private fun DPad(modifier: Modifier = Modifier, onDirection: (Int, Int) -> Unit) {
+private fun DPad(colors: ButtonColors, size: Dp, onDirection: (Int, Int) -> Unit) {
     val view = LocalView.current
+    val report by rememberUpdatedState(onDirection)
     var direction by remember { mutableStateOf(0 to 0) }
-    val size = 168.dp
-    val c = LocalControlColors.current
 
     fun update(next: Pair<Int, Int>) {
         if (next == direction) return
         if (next != (0 to 0)) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         direction = next
-        onDirection(next.first, next.second)
+        report(next.first, next.second)
     }
 
     Box(
-        modifier =
-            modifier.size(size).pointerInput(Unit) {
-                val center = Offset(this.size.width / 2f, this.size.height / 2f)
-                val deadZone = this.size.width * 0.12f
+        Modifier.size(size)
+            .semantics { contentDescription = "D-pad" }
+            .pointerInput(Unit) {
+                val deadZone = this.size.width * 0.1f
 
                 fun directionAt(position: Offset): Pair<Int, Int> {
-                    val dx = position.x - center.x
-                    val dy = position.y - center.y
+                    val dx = position.x - this.size.width / 2f
+                    val dy = position.y - this.size.height / 2f
                     if (hypot(dx, dy) < deadZone) return 0 to 0
                     // Eight 45° sectors, so diagonals are as easy to hit as straight directions
                     val sector = ((atan2(dy, dx) / (Math.PI / 4)).roundToInt() + 8) % 8
@@ -450,56 +349,55 @@ private fun DPad(modifier: Modifier = Modifier, onDirection: (Int, Int) -> Unit)
 
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    val pointer = down.id
-                    update(directionAt(down.position))
-                    while (true) {
-                        val change =
-                            awaitPointerEvent().changes.firstOrNull { it.id == pointer } ?: break
-                        if (!change.pressed) break
-                        update(directionAt(change.position))
+                    try {
+                        update(directionAt(down.position))
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            update(directionAt(change.position))
+                        }
+                    } finally {
+                        update(0 to 0)
                     }
-                    update(0 to 0)
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val arm = this.size.width / 3f
-            val radius = CornerRadius(arm * 0.2f)
-            val (x, y) = direction
-            // Horizontal and vertical bars of the cross
-            drawCross(c.fill, c.rim, arm, radius)
-            // Light up the pressed arms
-            if (x != 0) {
-                drawRoundRect(
-                    c.pressed,
-                    Offset(if (x > 0) arm * 2 else 0f, arm),
-                    Size(arm, arm),
-                    radius,
-                )
-            }
-            if (y != 0) {
-                drawRoundRect(
-                    c.pressed,
-                    Offset(arm, if (y > 0) arm * 2 else 0f),
-                    Size(arm, arm),
-                    radius,
-                )
-            }
-        }
+        DPadKey(colors, direction.first, direction.second)
     }
 }
 
-/** The D-pad's cross: one plus-shaped fill (so its overlap isn't painted twice), ringed in [rim]. */
-private fun DrawScope.drawCross(fill: Color, rim: Color, arm: Float, radius: CornerRadius) {
-    val cross =
-        Path().apply {
-            addRoundRect(RoundRect(Rect(Offset(0f, arm), Size(size.width, arm)), radius))
-            op(
-                this,
-                Path().apply { addRoundRect(RoundRect(Rect(Offset(arm, 0f), Size(arm, size.height)), radius)) },
-                PathOperation.Union,
-            )
-        }
-    drawPath(cross, fill)
-    if (rim.alpha > 0f) drawPath(cross, rim, style = Stroke(width = 1.5.dp.toPx()))
+/** An analog stick: the thumb's distance from the centre is how far it's pushed, each axis -1 to 1. */
+@Composable
+private fun Stick(colors: ButtonColors, size: Dp, onMove: (Float, Float) -> Unit) {
+    val report by rememberUpdatedState(onMove)
+    var push by remember { mutableStateOf(Offset.Zero) }
+    Box(
+        Modifier.size(size)
+            .semantics { contentDescription = "Analog stick" }
+            .pointerInput(Unit) {
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val reach = this.size.width * STICK_REACH
+                fun update(position: Offset?) {
+                    val raw = if (position == null) Offset.Zero else (position - center) / reach
+                    val length = raw.getDistance()
+                    push = if (length > 1f) raw / length else raw
+                    report(push.x, push.y)
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    try {
+                        update(down.position)
+                        while (true) {
+                            val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            update(change.position)
+                        }
+                    } finally {
+                        update(null)
+                    }
+                }
+            }
+    ) {
+        StickKey(colors, push)
+    }
 }

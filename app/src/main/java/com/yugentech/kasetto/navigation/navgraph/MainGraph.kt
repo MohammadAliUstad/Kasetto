@@ -1,6 +1,6 @@
 package com.yugentech.kasetto.navigation.navgraph
 
-import android.net.Uri
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -11,20 +11,19 @@ import com.yugentech.kasetto.library.viewmodel.LibraryViewModel
 import com.yugentech.kasetto.navigation.screen.AppScreen
 import com.yugentech.kasetto.settings.SettingsViewModel
 import com.yugentech.kasetto.theme.viewmodel.ThemeViewModel
-import com.yugentech.kasetto.ui.library.ShelfScreen
-import com.yugentech.kasetto.ui.library.resolveShelf
-import com.yugentech.kasetto.ui.main.GameDetailsHost
+import com.yugentech.kasetto.ui.LocalTuning
+import com.yugentech.kasetto.ui.main.GamePage
 import com.yugentech.kasetto.ui.main.MainScreen
-import com.yugentech.kasetto.ui.main.rememberGameDetailsState
 import org.koin.compose.viewmodel.koinViewModel
 
-/** The tabs, and the shelves opened from them, as Quill's mainGraph. */
+/** The three tabs, and the page of a game opened from them. */
 fun NavGraphBuilder.mainGraph(navController: NavHostController, themeViewModel: ThemeViewModel) {
     composable(AppScreen.Main.route) {
         val libraryViewModel: LibraryViewModel = koinViewModel()
         val settingsViewModel: SettingsViewModel = koinViewModel()
         val hapticsEnabled by settingsViewModel.hapticsEnabled.collectAsStateWithLifecycle()
         val controlsTheme by settingsViewModel.controlsTheme.collectAsStateWithLifecycle()
+        val playOptions by settingsViewModel.playOptions.collectAsStateWithLifecycle()
         val themeConfiguration by themeViewModel.themeConfiguration.collectAsStateWithLifecycle()
 
         MainScreen(
@@ -34,41 +33,43 @@ fun NavGraphBuilder.mainGraph(navController: NavHostController, themeViewModel: 
             onHapticsChange = settingsViewModel::setHapticsEnabled,
             controlsTheme = controlsTheme,
             onControlsThemeChange = settingsViewModel::setControlsTheme,
-            onOpenShelf = { id -> navController.navigate(AppScreen.Shelf.createRoute(id)) },
+            playOptions = playOptions,
+            onPlayOptionsChange = settingsViewModel::updatePlayOptions,
+            onOpenGame = { game ->
+                navController.navigate(AppScreen.Game.createRoute(game.id)) { launchSingleTop = true }
+            },
             onThemeChange = themeViewModel::updateTheme,
             onAbout = { navController.navigate(AppScreen.About.route) },
             onMoreApps = { navController.navigate(AppScreen.MoreApps.route) },
         )
     }
 
-    composable(route = AppScreen.Shelf.ROUTE, arguments = AppScreen.Shelf.arguments) { entry ->
-        val shelfId = Uri.decode(entry.arguments?.getString(AppScreen.Shelf.ARG).orEmpty())
+    composable(route = AppScreen.Game.ROUTE, arguments = AppScreen.Game.arguments) { entry ->
+        val gameId = entry.arguments?.getString(AppScreen.Game.ARG).orEmpty()
         val libraryViewModel: LibraryViewModel = koinViewModel()
         val games by libraryViewModel.games.collectAsStateWithLifecycle()
         val stats by libraryViewModel.stats.collectAsStateWithLifecycle()
         val context = LocalContext.current
-        val detailsState = rememberGameDetailsState()
-        val allGames = games.orEmpty()
-        // Built from the library as it is now, so a game removed here disappears from the shelf
-        val shelf = resolveShelf(shelfId, allGames)
+        val tuning = LocalTuning.current
+        val game = games?.firstOrNull { it.id == gameId }
 
-        if (shelf == null) {
-            navController.popBackStack()
-            return@composable
+        // Hidden or removed while it's open: there's nothing here any more
+        val isGone = games != null && game == null
+        LaunchedEffect(isGone) { if (isGone) navController.popBackStack(AppScreen.Main.route, inclusive = false) }
+        LaunchedEffect(game?.id) {
+            if (game != null) {
+                tuning.gameId.value = game.id
+                tuning.tint = game.tint
+            }
         }
-        ShelfScreen(
-            shelf = shelf,
-            onBack = { navController.popBackStack() },
-            onPlay = { libraryViewModel.play(context, it) },
-            onDetails = detailsState::open,
-        )
-        GameDetailsHost(
-            state = detailsState,
-            allGames = allGames,
-            onPlay = { libraryViewModel.play(context, it) },
-            onSetFavorite = libraryViewModel::setFavorite,
-            onRemove = libraryViewModel::remove,
-            timeByGame = stats.timeByGame,
-        )
+        if (game != null) {
+            GamePage(
+                game = game,
+                playedMs = stats.timeByGame[game.id] ?: 0L,
+                viewModel = libraryViewModel,
+                onPlay = { slot -> libraryViewModel.play(context, game, slot) },
+                onBack = { navController.popBackStack(AppScreen.Main.route, inclusive = false) },
+            )
+        }
     }
 }

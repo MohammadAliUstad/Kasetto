@@ -1,10 +1,8 @@
 package com.yugentech.kasetto.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,9 +10,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -26,6 +24,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,306 +35,232 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
+import androidx.compose.ui.draw.innerShadow
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.yugentech.theme.AppColorSchemes
-import com.yugentech.theme.BowlbyOne
-import com.yugentech.theme.Bricolage
-import com.yugentech.theme.LocalThemeReveal
-import com.yugentech.theme.SLOW_FADE_MS
-import com.yugentech.theme.models.ThemeConfiguration
-import com.yugentech.theme.models.ThemeMode
+import com.yugentech.theme.FunnelDisplay
+import com.yugentech.theme.LocalPalette
+import com.yugentech.theme.OnVermilion
+import com.yugentech.theme.VermilionBottom
+import com.yugentech.theme.VermilionTop
 
 /*
- * Kasetto's own controls, in place of Material's: pill buttons, round icon buttons, tags, a
- * toggle, page titles and hairlines. Flat colour, full-round shapes, a little squash when pressed.
- * Sizes and shapes come from Tokens.kt.
+ * Kasetto's own controls, in place of Material's. They're parts of one case: keys stand up from
+ * it, wells are sunk into it, and light comes from above. Colours come from the palette in use.
  */
 
-/**
- * The design language's type. Bowlby One for game names set like posters, Bricolage for
- * headlines and titles, the app font for everything smaller. Screens use these and
- * MaterialTheme.typography, never a TextStyle of their own.
- */
+/** Funnel Display at the sizes the screens share. Smaller text uses MaterialTheme.typography. */
 object KasettoType {
-    /** A game's name as a poster, huge and chunky, uppercase at the call site. */
-    val poster = TextStyle(fontFamily = BowlbyOne, fontSize = 48.sp, lineHeight = 44.sp, letterSpacing = (-1).sp)
+    /** A game's name, set large. [nameSize] picks the size for a given name. */
+    val name = TextStyle(fontFamily = FunnelDisplay, fontWeight = FontWeight.Medium, fontSize = 74.sp, lineHeight = 0.96.em, letterSpacing = (-0.045).em)
 
-    /** Big light headlines: "You played 6 h this week". */
-    val headline = TextStyle(fontFamily = Bricolage, fontWeight = FontWeight.Light, fontSize = 40.sp, lineHeight = 41.sp, letterSpacing = (-1).sp)
+    /** A screen's title. */
+    val pageTitle = name.copy(fontSize = 48.sp)
 
-    /** A tab's or screen's title. */
-    val pageTitle = TextStyle(fontFamily = Bricolage, fontWeight = FontWeight.SemiBold, fontSize = 38.sp, lineHeight = 40.sp, letterSpacing = (-1).sp)
+    /** A sheet's or dialog's title, and a big number. */
+    val blockTitle = name.copy(fontSize = 30.sp, lineHeight = 32.sp, letterSpacing = (-0.035).em)
 
-    /** A block's, sheet's or dialog's title, and a big number in a block. */
-    val blockTitle = TextStyle(fontFamily = Bricolage, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, lineHeight = 30.sp, letterSpacing = (-0.5).sp)
+    /** A section's heading. */
+    val sectionTitle = name.copy(fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = (-0.03).em)
 
-    /** A section's or shelf's heading. */
-    val sectionTitle = TextStyle(fontFamily = Bricolage, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 26.sp)
-
-    /** The name on a card or tile. */
-    val cardTitle = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
-
-    /** A small label over a block's content, uppercase at the call site: "YOUR SHELF". */
-    val eyebrow = TextStyle(fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.sp)
-
-    /** A button's label. */
-    val button = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 20.sp)
+    /** A game's name in a list. */
+    val rowTitle = name.copy(fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-0.03).em)
 }
 
-/** The language's blocks: big rounded slabs of brand colour, each with its own ink. */
-enum class BlockColor(val fill: Color, val ink: Color, val accent: Color) {
-    /** Deep green with lime, from the game of the day. */
-    Forest(AppColorSchemes.Forest, AppColorSchemes.Cream, AppColorSchemes.Lime),
-    /** Smoky red with flame, from the week. */
-    Ember(Color(0xFF3A0F0C), Color(0xFFFFF1EE), Color(0xFFFF6A1A)),
-    /** Blossom pink with ink, from the welcome. */
-    Blossom(Color(0xFFE89BF0), AppColorSchemes.Ink, AppColorSchemes.Ink),
-    /** Lime with ink. */
-    Lime(AppColorSchemes.Lime, AppColorSchemes.Ink, AppColorSchemes.Forest),
-    /** Flame with white. */
-    Flame(AppColorSchemes.Flame, Color.White, Color.White),
-}
+// region Surfaces
 
-/** A colour block: a rounded slab of [color], the same in light and dark. */
+/** A line of light along the top edge of something raised, or the lower lip of something sunk. */
+private fun Modifier.lit(shape: Shape, color: Color): Modifier =
+    innerShadow(shape, Shadow(radius = 0.dp, color = color, offset = DpOffset(0.dp, 1.dp)))
+
+/** Raised from the case: buttons, slabs. */
 @Composable
-fun ColorBlock(
-    color: BlockColor,
-    modifier: Modifier = Modifier,
-    contentPadding: Dp = BlockPadding,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier.clip(KasettoShapes.Block).background(color.fill).padding(contentPadding),
-        content = content,
-    )
+fun Modifier.raised(shape: Shape = KasettoShapes.Key): Modifier {
+    val palette = LocalPalette.current
+    return clip(shape)
+        .background(palette.raised)
+        .lit(shape, if (palette.isLight) Color.White.copy(alpha = 0.7f) else palette.pale.copy(alpha = 0.32f))
 }
+
+/** Sunk into the case: the tuner, wells, fields. */
+@Composable
+fun Modifier.sunk(shape: Shape = KasettoShapes.Key): Modifier {
+    val palette = LocalPalette.current
+    return clip(shape)
+        .background(palette.sunk)
+        .innerShadow(
+            shape,
+            Shadow(radius = 5.dp, color = Color.Black.copy(alpha = if (palette.isLight) 0.18f else 0.45f), offset = DpOffset(0.dp, 2.dp)),
+        )
+}
+
+/** A hairline in the palette's pale. */
+@Composable
+fun Hairline(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.pale.copy(alpha = 0.2f)))
+}
+
+// endregion
+
+// region Keys
 
 /**
- * A number and what it counts, as blocks show them: "12 / Played", with [art] beside it when
- * the number has one (a flame for a streak). [artDimmed] greys the art out, for a streak of 0.
+ * The one thing to do on a screen: a round vermilion key, the same wherever it is. It plays
+ * unless given another [icon].
  */
 @Composable
-fun BlockStat(
-    value: String,
-    label: String,
-    ink: Color,
+fun PlayKey(
+    onClick: () -> Unit,
+    contentDescription: String,
     modifier: Modifier = Modifier,
-    art: GameArt? = null,
-    artDimmed: Boolean = false,
+    size: Dp = 92.dp,
+    icon: ImageVector = Icons.Rounded.PlayArrow,
+    top: Color = VermilionTop,
+    bottom: Color = VermilionBottom,
+    tint: Color = OnVermilion,
 ) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        if (art != null) {
-            ArtImage(art, size = 40.dp, modifier = Modifier.alpha(if (artDimmed) 0.35f else 1f))
-            Spacer(Modifier.width(10.dp))
-        }
-        Column {
-            Text(value, style = KasettoType.blockTitle, color = ink)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = ink.copy(alpha = 0.75f))
-        }
+    val haptic = LocalHapticFeedback.current
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier
+            .size(size)
+            .pressScale(source, pressedScale = 0.94f)
+            .dropShadow(CircleShape, Shadow(radius = 20.dp, color = Color.Black.copy(alpha = 0.28f), offset = DpOffset(0.dp, 9.dp)))
+            .clip(CircleShape)
+            .background(Brush.verticalGradient(listOf(top, bottom)))
+            .innerShadow(CircleShape, Shadow(radius = 0.5.dp, color = Color.White.copy(alpha = 0.5f), offset = DpOffset(0.dp, 1.5.dp)))
+            .innerShadow(CircleShape, Shadow(radius = 4.dp, color = Color.Black.copy(alpha = 0.22f), offset = DpOffset(0.dp, (-2).dp)))
+            .clickable(interactionSource = source, indication = null, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                onClick()
+            }
+            .semantics { this.contentDescription = contentDescription },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.44f))
     }
 }
 
-/** A soft fill for quiet controls: the text colour, barely there. */
-@Composable
-fun softFill(): Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
-
-enum class PillStyle {
-    /** Flame: the one thing to do. */
+enum class ButtonStyle {
+    /** Vermilion: the one thing to do. */
     Primary,
-    /** A soft fill: an action beside or under the main one. */
+    /** A raised slab: an action beside or under the main one. */
     Secondary,
     /** Just the label. */
     Quiet,
-    /** A ring in the label's colour, for a second action on a colour block. */
-    Outline,
-    /** Red, for removing things. */
+    /** For removing things. */
     Destructive,
 }
 
-/**
- * The app's button: a full-round pill. [container] and [contentColor] override the style's
- * colours, for a pill on a colour block (lime on the forest block, say).
- */
+/** The app's button: a slab with small corners, its label in the middle. */
 @Composable
-fun PillButton(
+fun SlabButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    style: PillStyle = PillStyle.Primary,
+    style: ButtonStyle = ButtonStyle.Primary,
     icon: ImageVector? = null,
     enabled: Boolean = true,
     size: ControlSize = ControlSize.Medium,
-    container: Color? = null,
     contentColor: Color? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
-    val (styleContainer, styleContent) =
+    val shape = KasettoShapes.Key
+    val surface =
         when (style) {
-            PillStyle.Primary -> colors.primary to colors.onPrimary
-            PillStyle.Secondary -> softFill() to colors.onSurface
-            PillStyle.Quiet, PillStyle.Outline -> Color.Transparent to colors.onSurface
-            PillStyle.Destructive -> colors.error to colors.onError
+            ButtonStyle.Primary ->
+                Modifier.clip(shape)
+                    .background(Brush.verticalGradient(listOf(VermilionTop, VermilionBottom)))
+                    .lit(shape, Color.White.copy(alpha = 0.45f))
+            ButtonStyle.Secondary -> Modifier.raised(shape)
+            ButtonStyle.Quiet -> Modifier.clip(shape)
+            ButtonStyle.Destructive -> Modifier.clip(shape).background(colors.error).lit(shape, Color.White.copy(alpha = 0.3f))
         }
-    val fill = container ?: styleContainer
-    val content = contentColor ?: styleContent
-    val small = size == ControlSize.Small
+    val content =
+        contentColor
+            ?: when (style) {
+                ButtonStyle.Primary -> OnVermilion
+                ButtonStyle.Destructive -> colors.onError
+                else -> colors.onSurface
+            }
     Row(
-        modifier =
-            modifier
-                .height(size.height)
-                .alpha(if (enabled) 1f else 0.45f)
-                .pressScale(source)
-                .clip(CircleShape)
-                .background(fill)
-                .then(
-                    if (style == PillStyle.Outline) Modifier.border(1.5.dp, content.copy(alpha = 0.6f), CircleShape)
-                    else Modifier
-                )
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = source,
-                    indication = null,
-                    role = Role.Button,
-                ) {
-                    haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
-                    onClick()
-                }
-                .padding(horizontal = if (small) 16.dp else 22.dp),
+        modifier
+            .height(size.height)
+            .alpha(if (enabled) 1f else 0.45f)
+            .pressScale(source)
+            .then(surface)
+            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                onClick()
+            }
+            .padding(horizontal = if (size == ControlSize.Small) 14.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(if (small) 18.dp else 20.dp))
-            Spacer(Modifier.width(8.dp))
+            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(9.dp))
         }
-        Text(
-            text,
-            style = if (small) KasettoType.button.copy(fontSize = 14.sp) else KasettoType.button,
-            color = content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Text(text, style = MaterialTheme.typography.labelLarge, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/**
- * A round icon button on a soft fill (or [container]). Sizes are usually a [ControlSize]. Give it
- * [art] to show an illustration in place of [icon], for a playful action (the die that deals
- * another pick).
- */
+/** An icon to press, with nothing round it. */
 @Composable
-fun RoundButton(
+fun IconKey(
     icon: ImageVector,
-    contentDescription: String?,
+    contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = ControlSize.Medium.height,
-    container: Color = softFill(),
-    tint: Color = MaterialTheme.colorScheme.onSurface,
+    tint: Color = LocalPalette.current.ink,
     enabled: Boolean = true,
-    art: GameArt? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     val source = remember { MutableInteractionSource() }
     Box(
-        modifier =
-            modifier
-                .size(size)
-                .alpha(if (enabled) 1f else 0.4f)
-                .pressScale(source, pressedScale = 0.9f)
-                .clip(CircleShape)
-                .background(container)
-                .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) {
-                    haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
-                    onClick()
-                }
-                .semantics { if (contentDescription != null) this.contentDescription = contentDescription },
+        modifier
+            .size(size)
+            .alpha(if (enabled) 1f else 0.4f)
+            .pressScale(source, pressedScale = 0.88f)
+            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) {
+                haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                onClick()
+            }
+            .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        if (art != null) ArtImage(art, size = size * 0.62f)
-        else Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(size * 0.5f))
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
     }
 }
 
-/** An icon in a filled circle, the way rows, cards and dialogs lead with one. */
-@Composable
-fun IconDisc(
-    icon: ImageVector,
-    modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    container: Color = softFill(),
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    contentDescription: String? = null,
-) {
-    Box(modifier.size(size).clip(CircleShape).background(container), contentAlignment = Alignment.Center) {
-        Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(size * 0.5f))
-    }
-}
+// endregion
 
-enum class TagSize {
-    /** On box art: a console's badge. */
-    Small,
-    /** Beside a row's label: "Disc 1 of 2". */
-    Medium,
-    /** On its own: "Coming soon", "Today's pick", a notice. */
-    Large,
-}
+// region Choosing
 
-/**
- * A little label in a pill: a console's badge, a row's value, a notice. [dot] puts a coloured
- * dot before the text (a console's colour), [icon] an icon.
- */
-@Composable
-fun Tag(
-    text: String,
-    modifier: Modifier = Modifier,
-    container: Color = softFill(),
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    size: TagSize = TagSize.Medium,
-    dot: Color? = null,
-    icon: ImageVector? = null,
-) {
-    val typography = MaterialTheme.typography
-    val (style, padH, padV) =
-        when (size) {
-            TagSize.Small -> Triple(typography.labelSmall.copy(fontWeight = FontWeight.Bold), 8.dp, 3.dp)
-            TagSize.Medium -> Triple(typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), 10.dp, 4.dp)
-            TagSize.Large -> Triple(typography.labelLarge.copy(fontWeight = FontWeight.SemiBold), 14.dp, 8.dp)
-        }
-    Row(
-        modifier.clip(CircleShape).background(container).padding(horizontal = padH, vertical = padV),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (dot != null) {
-            Box(Modifier.size(if (size == TagSize.Small) 6.dp else 8.dp).clip(CircleShape).background(dot))
-            Spacer(Modifier.width(if (size == TagSize.Small) 5.dp else 6.dp))
-        }
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(if (size == TagSize.Large) 18.dp else 14.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(text, style = style, color = contentColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-/** Kasetto's toggle: a pill track that fills flame when on, its thumb springing across. */
+/** Kasetto's switch: a square-cornered slot with a key that slides across, vermilion when on. */
 @Composable
 fun KasettoToggle(
     checked: Boolean,
@@ -343,254 +268,152 @@ fun KasettoToggle(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val track by animateColorAsState(if (checked) colors.primary else colors.onSurface.copy(alpha = 0.14f), label = "toggleTrack")
-    val thumb by animateColorAsState(if (checked) colors.onPrimary else colors.surface, label = "toggleThumb")
-    val offset by
-        animateDpAsState(
-            if (checked) 22.dp else 0.dp,
-            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
-            label = "toggleThumbOffset",
-        )
-    val toggleModifier =
-        if (onCheckedChange != null) {
-            Modifier.clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.Switch,
-            ) { onCheckedChange(!checked) }
-        } else {
-            Modifier
-        }
+    val palette = LocalPalette.current
+    val key by animateColorAsState(if (checked) VermilionBottom else palette.pale.copy(alpha = 0.55f), tween(160), label = "toggleKey")
+    val offset by animateDpAsState(if (checked) 28.dp else 0.dp, tween(180), label = "toggleOffset")
     Box(
         modifier
-            .size(width = 52.dp, height = 30.dp)
-            .clip(CircleShape)
-            .background(track)
-            .then(toggleModifier)
+            .then(
+                if (onCheckedChange == null) Modifier
+                else
+                    Modifier.clickable(
+                        enabled = enabled,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Switch,
+                    ) {
+                        onCheckedChange(!checked)
+                    }
+            )
+            .size(width = 60.dp, height = 30.dp)
+            .sunk(KasettoShapes.Key)
             .padding(3.dp)
     ) {
-        Box(Modifier.offset(x = offset).size(24.dp).clip(CircleShape).background(thumb))
+        val shape = KasettoShapes.Small
+        Box(
+            Modifier.offset(x = offset)
+                .size(width = 26.dp, height = 24.dp)
+                .clip(shape)
+                .background(key)
+                .lit(shape, Color.White.copy(alpha = 0.4f))
+        )
     }
 }
 
-/** A thin rule between rows of an open list. */
+/** A few choices side by side in a well, the picked one a raised key. */
 @Composable
-fun Hairline(modifier: Modifier = Modifier) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-    )
-}
-
-/** A tab's big title, in the display face. */
-@Composable
-fun PageTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, style = KasettoType.pageTitle, color = MaterialTheme.colorScheme.onSurface, modifier = modifier)
-}
-
-/**
- * The top of a tab: its big title on the page gutter, with one round button at the end (Add,
- * Search). Every tab starts the same distance below the status bar and leaves the same gap under.
- */
-@Composable
-fun TabHeader(title: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = Gutter.Page, end = Gutter.Page, top = 16.dp, bottom = SectionGap),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        PageTitle(title, Modifier.weight(1f))
-        action?.invoke()
-    }
-}
-
-/** The top of a screen opened from somewhere: a round back button, then a big title. */
-@Composable
-fun ScreenHeader(
-    title: String,
-    subtitle: String?,
-    onBack: (() -> Unit)?,
+fun <T> Segments(
+    choices: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = Gutter.Page, end = Gutter.Page, top = 8.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        if (onBack != null) {
-            RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            PageTitle(title)
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/** A choice in a row of choices: a soft pill, filled ink when picked. */
-@Composable
-fun ChoicePill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    icon: ImageVector? = null,
-) {
-    val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(if (selected) colors.onSurface else softFill(), label = "choiceFill")
-    val content by animateColorAsState(if (selected) colors.surface else colors.onSurface, label = "choiceText")
+    val palette = LocalPalette.current
     val haptic = LocalHapticFeedback.current
-    Row(
-        modifier
-            .height(ControlSize.Small.height)
-            .clip(CircleShape)
-            .background(container)
-            .selectable(
-                selected = selected,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                role = Role.RadioButton,
-            ) {
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                onClick()
-            }
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, color = content)
-    }
-}
-
-/** The four looks on offer. AMOLED is dark mode in true black. */
-private enum class Look(val label: String) {
-    System("System"),
-    Light("Light"),
-    Dark("Dark"),
-    Amoled("AMOLED"),
-}
-
-private fun ThemeConfiguration.look(): Look =
-    when {
-        themeMode == ThemeMode.DARK && isAmoledMode -> Look.Amoled
-        themeMode == ThemeMode.DARK -> Look.Dark
-        themeMode == ThemeMode.LIGHT -> Look.Light
-        else -> Look.System
-    }
-
-private fun Look.toConfiguration(): ThemeConfiguration =
-    when (this) {
-        Look.System -> ThemeConfiguration(ThemeMode.SYSTEM, isAmoledMode = false)
-        Look.Light -> ThemeConfiguration(ThemeMode.LIGHT, isAmoledMode = false)
-        Look.Dark -> ThemeConfiguration(ThemeMode.DARK, isAmoledMode = false)
-        Look.Amoled -> ThemeConfiguration(ThemeMode.DARK, isAmoledMode = true)
-    }
-
-/**
- * System, Light, Dark and AMOLED as four tiles, each a little swatch of how it looks, the picked
- * one ringed in flame. A change fades across the whole app.
- */
-@Composable
-fun ThemePicker(configuration: ThemeConfiguration, onChange: (ThemeConfiguration) -> Unit, modifier: Modifier = Modifier) {
-    val reveal = LocalThemeReveal.current
-    val haptic = LocalHapticFeedback.current
-    val current = configuration.look()
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Look.entries.forEach { look ->
-            val selected = look == current
-            val ring by
-                animateColorAsState(
-                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
-                    label = "lookRing",
-                )
-            Column(
+    Row(modifier.fillMaxWidth().height(ControlSize.Medium.height).sunk().padding(4.dp)) {
+        choices.forEach { choice ->
+            val isPicked = choice == selected
+            Box(
                 Modifier.weight(1f)
+                    .fillMaxHeight()
+                    .then(if (isPicked) Modifier.raised(KasettoShapes.Small) else Modifier)
                     .selectable(
-                        selected = selected,
+                        selected = isPicked,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         role = Role.RadioButton,
                     ) {
-                        if (!selected) {
+                        if (!isPicked) {
                             haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                            val apply = { onChange(look.toConfiguration()) }
-                            reveal?.fade(apply, SLOW_FADE_MS) ?: apply()
+                            onSelect(choice)
                         }
                     },
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                LookSwatch(
-                    look,
-                    Modifier.fillMaxWidth()
-                        .height(76.dp)
-                        .clip(KasettoShapes.Tile)
-                        .border(if (selected) 2.5.dp else 1.dp, ring, KasettoShapes.Tile),
-                )
                 Text(
-                    look.label,
+                    label(choice),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (isPicked) palette.ink else palette.pale,
+                    maxLines = 1,
                 )
             }
         }
     }
 }
 
-/** A tiny page in the look: its background, a line of "text" and a flame dot. */
+/** One of a row of words to pick from, vermilion when picked, with how many it holds beside it. */
 @Composable
-private fun LookSwatch(look: Look, modifier: Modifier) {
-    val light = AppColorSchemes.KasettoLightColorScheme
-    val dark = AppColorSchemes.KasettoDarkColorScheme
-    Canvas(modifier) {
-        fun page(bg: Color, ink: Color, dot: Color, left: Float, width: Float) {
-            drawRect(bg, Offset(left, 0f), Size(width, size.height))
-            val pad = 12.dp.toPx()
-            val bar = 6.dp.toPx()
-            drawRoundRect(
-                ink.copy(alpha = 0.8f),
-                Offset(pad, pad),
-                Size(size.width * 0.45f, bar),
-                androidx.compose.ui.geometry.CornerRadius(bar / 2),
-            )
-            drawRoundRect(
-                ink.copy(alpha = 0.35f),
-                Offset(pad, pad + bar * 2),
-                Size(size.width * 0.3f, bar),
-                androidx.compose.ui.geometry.CornerRadius(bar / 2),
-            )
-            drawCircle(dot, radius = 9.dp.toPx(), center = Offset(size.width - pad - 9.dp.toPx(), size.height - pad - 9.dp.toPx()))
-        }
-        when (look) {
-            Look.Light -> page(light.background, light.onSurface, light.primary, 0f, size.width)
-            Look.Dark -> page(dark.background, dark.onSurface, dark.primary, 0f, size.width)
-            Look.Amoled -> page(Color.Black, dark.onSurface, dark.primary, 0f, size.width)
-            Look.System -> {
-                page(light.background, light.onSurface, light.primary, 0f, size.width)
-                // The right half in dark, the system's two sides
-                clipRect(left = size.width / 2) {
-                    drawRect(dark.background)
-                    drawCircle(dark.primary, radius = 9.dp.toPx(), center = Offset(size.width - 12.dp.toPx() - 9.dp.toPx(), size.height - 12.dp.toPx() - 9.dp.toPx()))
+fun WordChoice(label: String, count: Int?, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    val haptic = LocalHapticFeedback.current
+    val color by animateColorAsState(if (selected) palette.accent else palette.pale, label = "wordChoice")
+    Row(
+        modifier
+            .height(ControlSize.Medium.height)
+            .selectable(
+                selected = selected,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Tab,
+            ) {
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                onClick()
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1)
+        if (count != null) Text("$count", style = MaterialTheme.typography.labelSmall, color = color)
+    }
+}
+
+/** A ring round a picked swatch, standing off it by a gap of the page's colour. */
+fun Modifier.pickedRing(isPicked: Boolean, accent: Color, idle: Color, shape: Shape = KasettoShapes.Key): Modifier =
+    border(if (isPicked) 2.dp else 1.dp, if (isPicked) accent else idle, shape).padding(if (isPicked) 4.dp else 1.dp)
+
+// endregion
+
+// region Facts and headings
+
+/** Up to three facts in a row under a hairline: "22 m" over "played". */
+@Composable
+fun Facts(facts: List<Pair<String, String>>, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    Column(modifier.fillMaxWidth()) {
+        Hairline()
+        Row(Modifier.padding(top = 13.dp)) {
+            facts.forEach { (value, what) ->
+                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                    Text(value, style = MaterialTheme.typography.titleMedium, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(what, style = MaterialTheme.typography.bodySmall, color = palette.pale, maxLines = 1)
                 }
             }
         }
     }
 }
+
+/** The top of a screen opened from somewhere: back, then a big title. */
+@Composable
+fun ScreenHeader(title: String, subtitle: String?, onBack: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    Column(modifier.fillMaxWidth().statusBarsPadding().padding(start = Gutter.Page, end = Gutter.Page, top = 4.dp, bottom = 16.dp)) {
+        if (onBack != null) {
+            // The arrow lines up with the title, its touch area reaching out to the edge
+            IconKey(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack, Modifier.offset(x = (-11).dp))
+            Spacer(Modifier.height(14.dp))
+        }
+        Text(title, style = KasettoType.pageTitle, color = palette.ink, modifier = Modifier.semantics { heading() })
+        if (subtitle != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(subtitle, style = MaterialTheme.typography.bodyLarge, color = palette.pale)
+        }
+    }
+}
+
+/** A thin vermilion bar down the left of a row, for the one a controller is on. */
+fun Modifier.needleMark(show: Boolean, color: Color): Modifier =
+    if (!show) this
+    else drawBehind { drawRect(color, topLeft = Offset.Zero, size = size.copy(width = 3.dp.toPx())) }
+
+// endregion

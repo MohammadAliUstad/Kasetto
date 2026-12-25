@@ -1,288 +1,298 @@
 package com.yugentech.kasetto.ui.library
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.VideogameAsset
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.yugentech.kasetto.GameSystem
 import com.yugentech.kasetto.library.Game
-import com.yugentech.kasetto.library.PlayStats
-import com.yugentech.kasetto.ui.components.GameShelfRow
+import com.yugentech.kasetto.library.playTimeText
+import com.yugentech.kasetto.ui.components.BuiltInScreen
+import com.yugentech.kasetto.ui.components.GamePicture
 import com.yugentech.kasetto.ui.components.Gutter
-import com.yugentech.kasetto.ui.components.PageSkeleton
-import com.yugentech.kasetto.ui.components.RoundButton
-import com.yugentech.kasetto.ui.components.SectionGap
-import com.yugentech.kasetto.ui.components.ShelfHeader
-import com.yugentech.kasetto.ui.components.TabHeader
-import com.yugentech.kasetto.ui.components.tagline
-import com.yugentech.theme.tokens.dimensions.AppAnimations.Easings.EmphasizedDecelerate
-
-private const val RISE_MS = 550
-private const val FADE_OUT_MS = 120
-
-/** What Home shows: a placeholder while it loads, the welcome screen, or your week and shelves. */
-private enum class LibraryState {
-    Loading,
-    Empty,
-    Shelves,
-}
+import com.yugentech.kasetto.ui.components.Hairline
+import com.yugentech.kasetto.ui.components.IconKey
+import com.yugentech.kasetto.ui.components.KasettoSheet
+import com.yugentech.kasetto.ui.components.KasettoType
+import com.yugentech.kasetto.ui.components.PlayKey
+import com.yugentech.kasetto.ui.components.SheetHeader
+import com.yugentech.kasetto.ui.components.WordChoice
+import com.yugentech.kasetto.ui.components.nameStyle
+import com.yugentech.theme.LocalPalette
+import kotlinx.coroutines.launch
 
 /**
- * Home, the one page for your games: "Your week" up top (time played, the week's days, streaks
- * and one button to play), what you've played lately, today's game of the day, then the shelves
- * that resurface games. Search and the consoles open from the header. An empty library gets the
- * welcome screen instead.
+ * Every game by name. The parts of the library run along the top; under them one game is up, with
+ * its key, and the rest are listed large, the line under each showing how much of your time it's
+ * had. Tap a name for the game's page, hold it to play straight away.
  */
 @Composable
 fun LibraryScreen(
-    games: List<Game>?,
-    stats: PlayStats,
+    games: List<Game>,
+    timeByGame: Map<String, Long>,
+    /** The game the tuner is on, which is the one that's up until another is dealt. */
+    current: Game?,
     contentPadding: PaddingValues,
     onPlay: (Game) -> Unit,
-    onDetails: (Game) -> Unit,
-    onOpenShelf: (String) -> Unit,
-    onAddGames: () -> Unit,
-    onConsoles: () -> Unit,
+    onOpen: (Game) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val riseDistancePx = with(LocalDensity.current) { 24.dp.roundToPx() }
-    val state =
-        when {
-            games == null -> LibraryState.Loading
-            games.isEmpty() -> LibraryState.Empty
-            else -> LibraryState.Shelves
-        }
-    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val palette = LocalPalette.current
+    var partName by rememberSaveable { mutableStateOf("All") }
+    var consoleName by rememberSaveable { mutableStateOf<String?>(null) }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.TIME) }
+    var dealtId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showSort by remember { mutableStateOf(false) }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        // The content rises in as Quill's does, and cross-fades when the first game is added or
-        // the last one removed
-        AnimatedContent(
-            targetState = state,
-            modifier = Modifier.fillMaxSize(),
-            transitionSpec = {
-                if (initialState == LibraryState.Loading) {
-                    fadeIn(tween(RISE_MS, easing = EmphasizedDecelerate)) togetherWith ExitTransition.None
-                } else {
-                    fadeIn(tween(RISE_MS - FADE_OUT_MS, delayMillis = FADE_OUT_MS, easing = EmphasizedDecelerate)) togetherWith
-                        fadeOut(tween(FADE_OUT_MS))
+    val parts = remember(games) { libraryParts(games) }
+    // A part can empty while it's open (its last favourite taken off)
+    val part = parts.firstOrNull { it.label == partName } ?: parts.first()
+    val isMaker = part.label in setOf("Nintendo", "Sega", "Sony")
+    val consoles = remember(part) { if (isMaker) consolesIn(part.games) else emptyList() }
+    val console = consoles.firstOrNull { it.name == consoleName }
+    val sorted =
+        remember(part, console, sort, timeByGame) {
+            sort.apply(part.games.filter { console == null || it.system == console }, timeByGame)
+        }
+    val up = sorted.firstOrNull { it.id == dealtId } ?: sorted.firstOrNull { it.id == current?.id } ?: sorted.firstOrNull()
+    val rest = sorted.filter { it.id != up?.id }
+    val most = sorted.maxOfOrNull { timeByGame[it.id] ?: 0L }?.coerceAtLeast(1L) ?: 1L
+
+    Column(modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
+        Row(Modifier.fillMaxWidth().padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            LazyRow(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = Gutter.Page),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                items(parts, key = { it.label }) { option ->
+                    WordChoice(
+                        label = option.label,
+                        count = option.games.size,
+                        selected = option.label == part.label,
+                        onClick = {
+                            partName = option.label
+                            consoleName = null
+                        },
+                    )
                 }
-            },
-            label = "libraryContent",
-        ) { target ->
-            val riseIn =
-                Modifier.animateEnterExit(
-                    enter = slideInVertically(tween(RISE_MS, easing = EmphasizedDecelerate)) { riseDistancePx },
-                    exit = ExitTransition.None,
-                )
-            when (target) {
-                LibraryState.Loading -> PageSkeleton("kasetto")
-                LibraryState.Empty ->
-                    WelcomeScreen(
-                        onAddGames = onAddGames,
-                        bottomPadding = contentPadding.calculateBottomPadding(),
-                        modifier = riseIn,
+            }
+            if (games.size > 1) IconKey(Icons.Rounded.SwapVert, "Sort: ${sort.label}", onClick = { showSort = true })
+        }
+        if (consoles.isNotEmpty()) {
+            LazyRow(contentPadding = PaddingValues(horizontal = Gutter.Page), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                items(consoles, key = { it.name }) { option ->
+                    WordChoice(
+                        label = option.label,
+                        count = part.games.count { it.system == option },
+                        selected = option == console,
+                        // Tapping the picked one goes back to all of the maker's
+                        onClick = { consoleName = option.name.takeIf { it != console?.name } },
                     )
-                LibraryState.Shelves ->
-                    Shelves(
-                        games = games.orEmpty(),
-                        stats = stats,
-                        bottomPadding = contentPadding.calculateBottomPadding(),
-                        riseIn = riseIn,
-                        onPlay = onPlay,
-                        onDetails = onDetails,
-                        onOpenShelf = onOpenShelf,
-                        onSearch = { searchOpen = true },
-                        onConsoles = onConsoles,
-                    )
+                }
             }
         }
 
-        AnimatedVisibility(
-            visible = searchOpen && !games.isNullOrEmpty(),
-            enter = fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 20 },
-            exit = fadeOut(tween(160)),
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp),
         ) {
-            SearchPage(
-                games = games.orEmpty(),
-                bottomPadding = contentPadding.calculateBottomPadding(),
-                onClose = { searchOpen = false },
-                onPlay = onPlay,
-                onDetails = onDetails,
-            )
+            if (up != null) {
+                item(key = "up") {
+                    GameUp(
+                        game = up,
+                        time = timeByGame[up.id] ?: 0L,
+                        onPlay = { onPlay(up) },
+                        onOpen = { onOpen(up) },
+                        onDeal = if (rest.isEmpty()) null else ({ dealtId = rest.random().id }),
+                    )
+                }
+            }
+            items(rest, key = { it.id }) { game ->
+                GameRow(
+                    game = game,
+                    time = timeByGame[game.id] ?: 0L,
+                    share = (timeByGame[game.id] ?: 0L).toFloat() / most,
+                    onClick = { onOpen(game) },
+                    onLongClick = { onPlay(game) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
         }
     }
-    // Removing the last game while searching closes search, so it doesn't come back later
-    LaunchedEffect(games.isNullOrEmpty()) { if (games.isNullOrEmpty()) searchOpen = false }
+
+    if (showSort) SortSheet(sort, onPick = { sort = it }, onDismiss = { showSort = false })
 }
 
+/** The game that's up: its screen, its name and its key on a raised band, and a way to be dealt another. */
 @Composable
-private fun Shelves(
-    games: List<Game>,
-    stats: PlayStats,
-    bottomPadding: Dp,
-    riseIn: Modifier,
-    onPlay: (Game) -> Unit,
-    onDetails: (Game) -> Unit,
-    onOpenShelf: (String) -> Unit,
-    onSearch: () -> Unit,
-    onConsoles: () -> Unit,
-) {
-    val played =
-        remember(games) {
-            games.filter { it.lastPlayedAt != null }.sortedByDescending { it.lastPlayedAt }
-        }
-    // The big button plays the last game, or before anything's been played, today's first pick
-    val next = played.firstOrNull() ?: remember(games) { todaysPicks(games).firstOrNull() }
-    // Today's picks for the game of the day, leaving out the one the week's button already offers
-    val picks = remember(games, next) { todaysPicks(games).filter { it.id != next?.id } }
-    var pickIndex by rememberSaveable { mutableIntStateOf(0) }
-    val pick = picks.getOrNull(pickIndex % picks.size.coerceAtLeast(1))
-    LaunchedEffect(picks.size) { if (pickIndex >= picks.size) pickIndex = 0 }
-
-    val recentlyAdded = remember(games) { recentlyAdded(games) }
-    val favorites = remember(games) { games.filter { it.isFavorite } }
-    val neverPlayed = remember(games) { neverPlayed(games) }
-    val dusty = remember(games) { dusty(games) }
-    val bySystem =
-        remember(games) {
-            GameSystem.entries.mapNotNull { system ->
-                games.filter { it.system == system }.takeIf { it.isNotEmpty() }?.let { system to it }
-            }
-        }
-
-    Column(
-        modifier =
-            Modifier.fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = bottomPadding + SectionGap),
+private fun GameUp(game: Game, time: Long, onPlay: () -> Unit, onOpen: () -> Unit, onDeal: (() -> Unit)?) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp).background(palette.raised).height(226.dp).padding(horizontal = Gutter.Page, vertical = 22.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        TabHeader("kasetto") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bySystem.size > 1) {
-                    RoundButton(Icons.Rounded.VideogameAsset, "Consoles", onClick = onConsoles)
+        BuiltInScreen(
+            Modifier.weight(1.2f, fill = false)
+                .width(224.dp)
+                .fillMaxHeight()
+                .clickable(interactionSource = null, indication = null, onClickLabel = "Open ${game.title}", onClick = onOpen),
+            corner = 16.dp,
+            surround = 8.dp,
+        ) {
+            GamePicture(game)
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val room = maxWidth
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text(
+                        game.title,
+                        style = nameStyle(game.title, room, max = 38f, min = 18f),
+                        color = palette.ink,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(game.system.label, style = MaterialTheme.typography.bodyMedium, color = palette.pale, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (time > 0) playTimeText(time) else lastPlayedText(game.lastPlayedAt), style = MaterialTheme.typography.bodyMedium, color = palette.pale)
                 }
-                RoundButton(Icons.Rounded.Search, "Search your games", onClick = onSearch)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PlayKey(onClick = onPlay, contentDescription = "Play ${game.title}", size = 68.dp)
+                    if (onDeal != null) IconKey(Icons.Rounded.Shuffle, "Pick a game for me", onDeal, tint = palette.pale)
+                }
             }
         }
-        YourWeek(stats = stats, next = next, onPlay = onPlay)
+    }
+}
 
-        Column(riseIn.padding(top = SectionGap), verticalArrangement = Arrangement.spacedBy(SectionGap)) {
-            val earlier = played.drop(1)
-            if (earlier.isNotEmpty()) {
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    ShelfHeader(
-                        title = "Recently played",
-                        subtitle = "Pick up where you left off",
-                        modifier = Modifier.padding(horizontal = Gutter.Page),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    RecentlyPlayedCarousel(
-                        games = earlier,
-                        onGameClick = onPlay,
-                        onGameLongClick = onDetails,
-                    )
+/** A game in the list: its name large, how long you've played it, and the same drawn as a line. */
+@Composable
+fun GameRow(
+    game: Game,
+    time: Long,
+    /** Its time against the most played, 0 to 1. */
+    share: Float,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalPalette.current
+    val haptic = LocalHapticFeedback.current
+    Row(
+        modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                role = Role.Button,
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.GestureEnd)
+                    onClick()
+                },
+                onLongClickLabel = "Play",
+                onLongClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onLongClick()
+                },
+            )
+            .padding(horizontal = Gutter.Page)
+            .height(67.dp)
+            .drawBehind {
+                val line = 1.dp.toPx()
+                drawRect(palette.pale.copy(alpha = 0.2f), Offset(0f, size.height - line), Size(size.width, line))
+                if (share > 0f) {
+                    drawRect(palette.pale, Offset(0f, size.height - line * 2), Size(size.width * share.coerceIn(0.01f, 1f), line * 2))
                 }
-            }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            game.title,
+            style = KasettoType.rowTitle,
+            color = palette.ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (game.isFavorite) {
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Rounded.Favorite, contentDescription = "Favourite", tint = palette.pale, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.weight(0.001f))
+        Text(
+            if (time > 0) playTimeText(time) else game.system.label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.pale,
+            maxLines = 1,
+        )
+    }
+}
 
-            if (pick != null) {
-                GameOfTheDay(
-                    game = pick,
-                    onPlay = { onPlay(pick) },
-                    onDetails = { onDetails(pick) },
-                    onAnother =
-                        if (picks.size > 1) {
-                            { pickIndex = (pickIndex + 1) % picks.size }
-                        } else {
-                            null
-                        },
-                )
-            }
-
-            GameShelfRow(
-                title = "Recently added",
-                subtitle = "${games.size} ${if (games.size == 1) "game" else "games"} on your shelf",
-                games = recentlyAdded,
-                onGameClick = onPlay,
-                onGameLongClick = onDetails,
-                onSeeAllClick = { onOpenShelf(ShelfIds.ALL) },
-            )
-
-            GameShelfRow(
-                title = "Favourites",
-                subtitle = "The ones you keep coming back to",
-                games = favorites,
-                onGameClick = onPlay,
-                onGameLongClick = onDetails,
-                onSeeAllClick = { onOpenShelf(ShelfIds.FAVOURITES) },
-            )
-
-            // Until something's been played every game is unplayed, and this would just repeat
-            // Recently added
-            if (played.isNotEmpty()) {
-                GameShelfRow(
-                    title = "Still in the wrapper",
-                    subtitle = "Games you haven't started yet",
-                    games = neverPlayed,
-                    onGameClick = onPlay,
-                    onGameLongClick = onDetails,
-                    onSeeAllClick = { onOpenShelf(ShelfIds.UNPLAYED) },
-                )
-            }
-
-            GameShelfRow(
-                title = "Blow the dust off",
-                subtitle = "Not played in over a week",
-                games = dusty,
-                onGameClick = onPlay,
-                onGameLongClick = onDetails,
-                onSeeAllClick = { onOpenShelf(ShelfIds.DUSTY) },
-            )
-
-            // A shelf per console, once there's more than one console to tell apart
-            if (bySystem.size > 1) {
-                bySystem.forEach { (system, systemGames) ->
-                    GameShelfRow(
-                        title = system.title,
-                        subtitle = system.tagline(),
-                        games = systemGames,
-                        onGameClick = onPlay,
-                        onGameLongClick = onDetails,
-                        onSeeAllClick = { onOpenShelf(ShelfIds.system(system)) },
-                        showSystem = false,
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SortSheet(current: LibrarySort, onPick: (LibrarySort) -> Unit, onDismiss: () -> Unit) {
+    val palette = LocalPalette.current
+    val sheetState = rememberModalBottomSheetState()
+    val scope = rememberCoroutineScope()
+    KasettoSheet(onDismiss = onDismiss, sheetState = sheetState) {
+        SheetHeader("Sort by", null)
+        Column(Modifier.padding(start = Gutter.Sheet, end = Gutter.Sheet, bottom = Gutter.Sheet)) {
+            LibrarySort.entries.forEachIndexed { index, option ->
+                if (index > 0) Hairline()
+                Row(
+                    Modifier.fillMaxWidth().height(58.dp).clickable {
+                        onPick(option)
+                        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        option.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (option == current) palette.accent else palette.ink,
+                        modifier = Modifier.weight(1f),
                     )
+                    if (option == current) Icon(Icons.Rounded.Check, contentDescription = "Picked", tint = palette.accent)
                 }
             }
         }

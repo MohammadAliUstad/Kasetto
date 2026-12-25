@@ -4,10 +4,14 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.yugentech.kasetto.library.Cheat
+import com.yugentech.kasetto.library.CheatStore
 import com.yugentech.kasetto.library.Game
 import com.yugentech.kasetto.library.GameLibrary
 import com.yugentech.kasetto.library.LibraryFolder
 import com.yugentech.kasetto.library.PlayStats
+import com.yugentech.kasetto.library.SavePoint
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,12 +23,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The library for the screens, as Quill's LibraryViewModel: the games, folders and scanning state
  * from [GameLibrary], and the actions on them. Every screen that shows games gets one.
  */
-class LibraryViewModel(private val library: GameLibrary) : ViewModel() {
+class LibraryViewModel(private val library: GameLibrary, private val cheatStore: CheatStore) : ViewModel() {
 
     // The list starts empty while it loads from disk; give it a moment before calling it empty,
     // so a full library doesn't flash the empty state on launch
@@ -53,6 +60,11 @@ class LibraryViewModel(private val library: GameLibrary) : ViewModel() {
     /** What came of each file picked to add, for the screen to act on or explain. */
     val importResults: SharedFlow<GameLibrary.ImportResult> = _importResults.asSharedFlow()
 
+    /** Adds a game opened from another app, once there's a screen to say what came of it. */
+    suspend fun importIncoming() {
+        library.incoming.collect { if (it != null) library.takeIncoming()?.let(::import) }
+    }
+
     init {
         viewModelScope.launch {
             delay(SETTLE_MS)
@@ -69,11 +81,41 @@ class LibraryViewModel(private val library: GameLibrary) : ViewModel() {
         }
     }
 
-    fun play(context: Context, game: Game) = library.play(context, game)
+    /** Starts [game] where it was left, or from the save state in [slot]. */
+    fun play(context: Context, game: Game, slot: Int? = null) = library.play(context, game, slot)
+
+    suspend fun savePoints(game: Game): List<SavePoint> = library.savePoints(game)
 
     fun setFavorite(game: Game, favorite: Boolean) = library.setFavorite(game, favorite)
 
     fun remove(game: Game) = library.remove(game)
+
+    val hiddenGames: StateFlow<List<Game>> = library.hiddenGames
+
+    fun unhide(game: Game) = library.unhide(game)
+
+    fun rename(game: Game, title: String) = library.rename(game, title)
+
+    suspend fun setCover(game: Game, image: Uri?): Boolean = library.setCover(game, image)
+
+    suspend fun deleteSaves(game: Game): Boolean = library.deleteSaves(game)
+
+    suspend fun cheats(game: Game): List<Cheat> {
+        val saveName = library.saveNameOf(game)
+        return withContext(Dispatchers.IO) { cheatStore.load(game.system, saveName) }
+    }
+
+    private val cheatWrites = Mutex()
+
+    fun setCheats(game: Game, cheats: List<Cheat>) {
+        viewModelScope.launch {
+            val saveName = library.saveNameOf(game)
+            // One at a time, in order, so quick taps can't leave an older list on disk
+            cheatWrites.withLock {
+                withContext(Dispatchers.IO) { cheatStore.save(game.system, saveName, cheats) }
+            }
+        }
+    }
 
     fun addFolder(treeUri: Uri) = library.addFolder(treeUri)
 

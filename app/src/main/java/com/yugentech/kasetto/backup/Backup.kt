@@ -28,7 +28,7 @@ import org.json.JSONObject
 /**
  * Everything Kasetto keeps, in one zip the player can carry to another device:
  * - `library.json`: favourites, play history and hidden games, by console and file name
- * - `files/`: saves, save states and BIOS files, and (if asked) the games copied into the app
+ * - `files/`: saves, save states, BIOS files, cheats and covers, and (if asked) the games copied into the app
  * - `prefs/` and `datastore/`: per-game options, controller mappings, the look and settings
  *
  * The game files in the player's own folders aren't in it (they're theirs, and can be huge):
@@ -59,7 +59,7 @@ class Backup(
             val roms = File(context.filesDir, "roms").listFiles().orEmpty().filter { it.isFile }
             Contents(
                 saves = count("saves") { it.endsWith(".srm") },
-                states = count("states") { it.contains(".state") },
+                states = count("states") { it.contains(".state") && !it.endsWith(".webp") },
                 gamesInApp = roms.size,
                 gamesInAppBytes = roms.sumOf { it.length() },
             )
@@ -246,8 +246,8 @@ class Backup(
         private const val MANIFEST = "kasetto-backup.json"
         private const val FORMAT = 1
 
-        /** Folders in app storage that are always backed up: saves, save states and BIOS files. */
-        private val FILE_DIRS = listOf("saves", "states", "system")
+        /** Folders in app storage that are always backed up: saves, save states, BIOS files, cheats and picked covers. */
+        private val FILE_DIRS = listOf("saves", "states", "system", "cheats", "covers")
 
         /** Per-game options (filters, rewind, run-ahead, touch mode) and controller mappings. */
         private val SHARED_PREFS = listOf("game", "controller_profiles")

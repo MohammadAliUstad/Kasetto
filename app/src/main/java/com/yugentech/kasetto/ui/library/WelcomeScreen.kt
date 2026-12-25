@@ -1,207 +1,178 @@
 package com.yugentech.kasetto.ui.library
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Canvas
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.yugentech.kasetto.ui.components.BlockColor
-import com.yugentech.kasetto.ui.components.BlockPadding
+import androidx.compose.ui.unit.em
 import com.yugentech.kasetto.ui.components.Gutter
-import com.yugentech.kasetto.ui.components.KasettoShapes
-import com.yugentech.kasetto.ui.components.RoundButton
-import com.yugentech.theme.AppColorSchemes
+import com.yugentech.kasetto.ui.components.IconKey
 import com.yugentech.kasetto.ui.components.KasettoType
-import androidx.compose.material3.MaterialTheme
+import com.yugentech.kasetto.ui.components.PlayKey
+import com.yugentech.kasetto.ui.components.StatusBarIcons
+import com.yugentech.kasetto.ui.components.nameStyle
 
-// The drawing's own accents; the paper and ink follow the theme
-private val Pink = BlockColor.Blossom.fill
-private val Ink = BlockColor.Blossom.ink
-private val SoftPink = Color(0xFFF7A8CB)
-private val Lavender = Color(0xFFB9C8FF)
-private val Lime = AppColorSchemes.Lime
-private val Mustard = Color(0xFFF2C94C)
-private val HeartRed = Color(0xFFE5484D)
+// The first page is ochre whatever the look, with a brown of the same colour for ink
+private val Top = Color(0xFFB97C26)
+private val TopLow = Color(0xFFC98A30)
+private val Deck = Color(0xFFE0A44C)
+private val DeckLow = Color(0xFFD59539)
+private val Edge = Color(0xFFF6D090)
+private val Brown = Color(0xFF231302)
+private val Shell = Color(0xFF3F260B)
+private val ShellLight = Color(0xFF4A2D0E)
+private val ShellDark = Color(0xFF2C1905)
 
 /**
- * What an empty library shows: a playful line drawing of a handheld up top, a pink block with
- * one bold line and a big round black arrow that opens "Add games".
+ * What an empty library shows: a cartridge going into its slot, and one key to choose the folder
+ * your games are in. Settings stays reachable, for restoring a backup.
  */
 @Composable
-fun WelcomeScreen(onAddGames: () -> Unit, bottomPadding: Dp, modifier: Modifier = Modifier) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val paper = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize().background(paper)) {
-        Column(Modifier.fillMaxSize().padding(bottom = bottomPadding)) {
-            Illustration(Modifier.fillMaxWidth().weight(1f).statusBarsPadding(), ink, paper)
-            PinkBlock(onAddGames)
+fun WelcomeScreen(
+    isBusy: Boolean,
+    /** Folders added that turned out to have no games in them. */
+    emptyFolders: List<String>,
+    onChooseFolder: () -> Unit,
+    onAddGame: () -> Unit,
+    onSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    StatusBarIcons(dark = true)
+    val (title, message) =
+        when {
+            isBusy -> "Having\na look" to "Going through the folder for games. A big one can take a minute."
+            emptyFolders.isNotEmpty() ->
+                "No games\nin there" to "Nothing in ${emptyFolders.joinToString(" or ")} is a game Kasetto plays. Try another folder."
+            else -> "Put a\ngame in" to "Choose the folder your games are in. They'll be ready to play in a moment."
         }
-    }
-}
-
-@Composable
-private fun Illustration(modifier: Modifier, Ink: Color, paper: Color) {
-    BoxWithConstraints(modifier) {
-        val w = maxWidth
-        val h = maxHeight
-        // Scattered doodles
-        Outlined(Modifier.offset(30.dp, h * 0.12f).size(56.dp), CircleShape, Ink)
-        Outlined(
-            Modifier.offset(w - 62.dp, h * 0.18f).size(16.dp).rotate(45f),
-            RoundedCornerShape(2.dp),
-            Ink,
-        )
-        Outlined(
-            Modifier.offset(w * 0.1f, h * 0.74f).size(90.dp, 70.dp).rotate(8f),
-            RoundedCornerShape(14.dp),
-            Ink,
-            SoftPink,
-        )
-        Outlined(
-            Modifier.offset(w - 110.dp, h * 0.70f).size(70.dp, 90.dp).rotate(-10f),
-            RoundedCornerShape(12.dp),
-            Ink,
-            Mustard,
-        )
-
-        // The handheld: a screen with a pixel heart, two buttons and a d-pad bar
-        Box(
-            Modifier.align(Alignment.Center)
-                .offset(y = (-12).dp)
-                .size(250.dp, 150.dp)
-                .rotate(-6f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(paper)
-                .border(3.dp, Ink, RoundedCornerShape(22.dp))
-        ) {
-            Box(
-                Modifier.offset(18.dp, 18.dp)
-                    .size(120.dp, 90.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Lavender)
-                    .border(3.dp, Ink, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                PixelHeart(Modifier.size(56.dp, 48.dp))
+    BoxWithConstraints(modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Deck, DeckLow)))) {
+        val slotTop = (maxHeight * 0.36f).coerceAtMost(320.dp)
+        val room = maxWidth - Gutter.Page * 2
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Canvas(Modifier.fillMaxWidth().height(slotTop + 12.dp)) { drawCartridgeInSlot(slotTop.toPx()) }
+            Column(Modifier.padding(horizontal = Gutter.Page).padding(top = 40.dp)) {
+                Text(title, style = nameStyle(title.substringBefore('\n').ifEmpty { title }, room, max = 84f).copy(lineHeight = 0.92.em), color = Brown)
+                Spacer(Modifier.height(24.dp))
+                Text(message, style = MaterialTheme.typography.titleLarge.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily, letterSpacing = 0.em), color = Brown, modifier = Modifier.widthIn(max = 360.dp))
+                // Room for the key when the page has to scroll
+                Spacer(Modifier.height(170.dp))
             }
-            Outlined(
-                Modifier.align(Alignment.TopEnd).offset((-26).dp, 30.dp).size(30.dp),
-                CircleShape,
-                Ink,
-                SoftPink,
-            )
-            Outlined(
-                Modifier.align(Alignment.TopEnd).offset((-62).dp, 62.dp).size(30.dp),
-                CircleShape,
-                Ink,
-                Lime,
-            )
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .offset(34.dp, (-12).dp)
-                    .size(44.dp, 12.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Ink)
-            )
         }
-    }
-}
-
-@Composable
-private fun Outlined(modifier: Modifier, shape: Shape, ink: Color, fill: Color = Color.Transparent) {
-    Box(modifier.clip(shape).background(fill).border(3.dp, ink, shape))
-}
-
-private val HeartRows =
-    listOf(".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X...")
-
-@Composable
-private fun PixelHeart(modifier: Modifier) {
-    Canvas(modifier) {
-        val cell = minOf(size.width / 7f, size.height / 6f)
-        HeartRows.forEachIndexed { y, row ->
-            row.forEachIndexed { x, ch ->
-                if (ch == 'X') {
-                    drawRect(HeartRed, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
+        IconKey(
+            Icons.Rounded.Settings,
+            "Settings",
+            onSettings,
+            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(end = 9.dp, top = 4.dp),
+            tint = Brown,
+        )
+        Row(
+            Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(DeckLow)
+                .navigationBarsPadding()
+                .padding(start = Gutter.Page, end = Gutter.Page, bottom = 20.dp, top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Choose folder", style = KasettoType.sectionTitle, color = Brown)
+                Box(
+                    Modifier.height(48.dp).clickable(interactionSource = null, indication = null, role = Role.Button, enabled = !isBusy, onClick = onAddGame),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text("or add one game", style = MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.Underline), color = Brown)
                 }
             }
+            PlayKey(
+                onClick = { if (!isBusy) onChooseFolder() },
+                contentDescription = "Choose folder",
+                icon = Icons.Rounded.Folder,
+                top = ShellLight,
+                bottom = Brown,
+                tint = Edge,
+            )
         }
     }
 }
 
-@Composable
-private fun PinkBlock(onAddGames: () -> Unit) {
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .padding(Gutter.Block)
-                .clip(KasettoShapes.Block)
-                .background(Pink)
-                .padding(horizontal = BlockPadding, vertical = 36.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(
-            text =
-                buildAnnotatedString {
-                    append("Your thumbs called.\n")
-                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                        append("They miss these games.")
-                    }
-                },
-            style = KasettoType.headline.copy(fontSize = 36.sp, lineHeight = 38.sp, textAlign = TextAlign.Center, color = Ink),
-        )
-        Text(
-            text = "Bring your own games. Kasetto plays them.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = Ink,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(18.dp))
-        Box(
-            Modifier.size(100.dp).clip(CircleShape).background(Ink.copy(alpha = 0.12f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            RoundButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = "Add games",
-                onClick = onAddGames,
-                size = 84.dp,
-                container = Ink,
-                tint = Color.White,
-            )
+/** A cartridge three quarters of the way into the machine, lit from above. */
+private fun DrawScope.drawCartridgeInSlot(slotTop: Float) {
+    drawRect(Brush.verticalGradient(listOf(Top, TopLow), endY = slotTop), size = Size(size.width, slotTop))
+
+    val width = minOf(size.width * 0.68f, slotTop * 0.98f)
+    val left = (size.width - width) / 2
+    val top = slotTop * 0.24f
+    val corner = CornerRadius(14.dp.toPx())
+    val body = Path().apply { addRoundRect(RoundRect(Rect(left, top, left + width, slotTop + corner.y * 2), corner)) }
+    clipRect(bottom = slotTop) {
+        drawPath(body, Brush.horizontalGradient(0f to ShellDark, 0.1f to ShellLight, 0.88f to Shell, 1f to ShellDark, startX = left, endX = left + width))
+        clipPath(body) {
+            drawRect(Edge.copy(alpha = 0.45f), Offset(left, top), Size(width, 1.5.dp.toPx()))
+            // Grip ridges
+            val pad = width * 0.06f
+            val gap = 4.dp.toPx()
+            val count = 17
+            val ridge = (width - pad * 2 - gap * (count - 1)) / count
+            repeat(count) { i ->
+                drawRoundRect(
+                    Brush.verticalGradient(listOf(Color(0xFF1C0F02), Color(0xFF543410)), startY = top + pad, endY = top + pad + 16.dp.toPx()),
+                    Offset(left + pad + i * (ridge + gap), top + pad),
+                    Size(ridge, 16.dp.toPx()),
+                    CornerRadius(2.dp.toPx()),
+                )
+            }
+            // The label: the tuning scale on a dark sticker
+            val labelTop = top + pad + 32.dp.toPx()
+            val label = Rect(left + pad, labelTop, left + width - pad, slotTop + corner.y)
+            drawRoundRect(Color(0xFF12302A), label.topLeft, label.size, CornerRadius(7.dp.toPx()))
+            val ticks = 33
+            val floor = labelTop + (slotTop - labelTop) * 0.72f
+            repeat(ticks) { i ->
+                val x = label.left + label.width * (i + 0.5f) / ticks
+                val tall = i % 4 == 0
+                val height = (slotTop - labelTop) * if (tall) 0.34f else 0.18f
+                drawRect(Color(0xFFA9CDBF).copy(alpha = if (tall) 0.9f else 0.5f), Offset(x, floor - height), Size(1.5.dp.toPx(), height))
+            }
+            val needle = label.left + label.width * 0.64f
+            drawRect(Color(0xFFFF6B47), Offset(needle, labelTop + (slotTop - labelTop) * 0.2f), Size(3.dp.toPx(), floor - labelTop - (slotTop - labelTop) * 0.2f))
         }
     }
+
+    // The slot's near edge
+    drawRect(Edge, Offset(0f, slotTop), Size(size.width, 1.dp.toPx()))
+    drawRoundRect(Color(0xFF1A0D01), Offset(left - 14.dp.toPx(), slotTop), Size(width + 28.dp.toPx(), 9.dp.toPx()), CornerRadius(4.dp.toPx()))
 }

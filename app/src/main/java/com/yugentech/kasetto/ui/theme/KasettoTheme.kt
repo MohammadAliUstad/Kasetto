@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yugentech.kasetto.settings.SettingsDataStore
 import com.yugentech.theme.ThemeRepository
+import com.yugentech.theme.Tint
 import com.yugentech.theme.models.ThemeConfiguration
 import org.koin.compose.koinInject
 
@@ -13,7 +14,7 @@ import org.koin.compose.koinInject
  * the theme repository. The main app themes itself through ThemeViewModel in MainActivity.
  */
 @Composable
-fun KasettoTheme(darkTheme: Boolean? = null, content: @Composable () -> Unit) {
+fun KasettoTheme(darkTheme: Boolean? = null, gameTint: Tint = Tint.Green, content: @Composable () -> Unit) {
     val themeRepository = koinInject<ThemeRepository>()
     val settings = koinInject<SettingsDataStore>()
     val config by themeRepository.themeConfiguration
@@ -23,6 +24,7 @@ fun KasettoTheme(darkTheme: Boolean? = null, content: @Composable () -> Unit) {
         themeConfiguration = config,
         hapticsEnabled = haptics,
         darkOverride = darkTheme,
+        gameTint = gameTint,
         content = content
     )
 }

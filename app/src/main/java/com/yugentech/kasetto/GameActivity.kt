@@ -2,6 +2,7 @@ package com.yugentech.kasetto
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.hardware.input.InputManager
 import android.os.Bundle
@@ -13,20 +14,28 @@ import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -35,32 +44,34 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.swordfish.libretrodroid.GLRetroView
 import com.swordfish.libretrodroid.GLRetroViewData
+import com.yugentech.kasetto.game.ConsoleFace
+import com.yugentech.kasetto.game.ControlsTheme
 import com.yugentech.kasetto.game.Emulator
 import com.yugentech.kasetto.game.GameLaunch
 import com.yugentech.kasetto.game.GameMenu
 import com.yugentech.kasetto.game.GameMenuActions
 import com.yugentech.kasetto.game.GameMenuOverlay
-import com.yugentech.kasetto.game.ControlsTheme
-import com.yugentech.kasetto.settings.SettingsDataStore
-import org.koin.android.ext.android.inject
-import com.yugentech.kasetto.ui.components.NoticeHost
-import com.yugentech.kasetto.ui.components.NoticeState
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
 import com.yugentech.kasetto.game.GameSession
+import com.yugentech.kasetto.game.PictureFrame
+import com.yugentech.kasetto.game.PlayOptions
+import com.yugentech.kasetto.game.Rumbler
 import com.yugentech.kasetto.game.TouchControls
 import com.yugentech.kasetto.game.TouchMode
+import com.yugentech.kasetto.game.pictureAspect
 import com.yugentech.kasetto.input.ControllerProfiles
 import com.yugentech.kasetto.input.PlayerSlots
 import com.yugentech.kasetto.input.RetroButton
 import com.yugentech.kasetto.input.connectedControllers
 import com.yugentech.kasetto.input.isGameController
 import com.yugentech.kasetto.input.physicalKeyName
+import com.yugentech.kasetto.library.Cheat
 import com.yugentech.kasetto.library.GameLibrary
+import com.yugentech.kasetto.library.GameNames
+import com.yugentech.kasetto.library.playTimeText
+import com.yugentech.kasetto.settings.SettingsDataStore
+import com.yugentech.kasetto.ui.components.NoticeHost
+import com.yugentech.kasetto.ui.components.NoticeState
+import com.yugentech.kasetto.ui.theme.KasettoTheme
 import java.io.File
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +81,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.koin.android.ext.android.inject
 
 /**
  * Runs one game full screen. LibretroDroid's [GLRetroView] does the emulation, video and audio;
@@ -90,8 +102,8 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
     // Physical keys each controller is holding, for the Select + Start menu combo
     private val heldKeys = mutableMapOf<Int, MutableSet<Int>>()
-    // Last stick/hat direction per controller while in the menu, so one push moves one row
-    private val menuStickY = mutableMapOf<Int, Int>()
+    // Last stick/hat direction per controller while in the menu, so one push moves once
+    private val menuStick = mutableMapOf<Int, Pair<Int, Int>>()
     private var captureTimeout: Job? = null
 
     // Discs in the game and which is in the drive (0-based), read once the core is running
@@ -116,6 +128,34 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     private val settings: SettingsDataStore by inject()
     private var controlsTheme by mutableStateOf(ControlsTheme.Default)
 
+    // Size, strength, direction and rumble, shared with Settings too
+    override var playOptions by mutableStateOf(PlayOptions())
+        private set
+
+    private val rumbler by lazy { Rumbler(this) }
+
+    // The game as it looked when the menu opened, for save states
+    private var picture by mutableStateOf<Bitmap?>(null)
+
+    // The camera cutout's height, which everything stays below when the phone's upright
+    private var cutoutTop = 0
+
+    // Where the picture sits; the case is drawn round it
+    private var frame by mutableStateOf<PictureFrame?>(null)
+    private lateinit var container: FrameLayout
+
+    override var gameTitle = ""
+        private set
+
+    // Played before this session, by the library's count
+    private var playedBefore = 0L
+
+    override val playedText: String
+        get() = playTimeText(playedBefore + playedMs)
+
+    override val pausedPicture: Bitmap?
+        get() = picture
+
     override val controlsThemeLabel: String
         get() = controlsTheme.label
 
@@ -130,6 +170,13 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         }
         system = launch.system
         gameId = launch.gameId
+        val library = GameLibrary.get(this)
+        val game = library.games.value.firstOrNull { it.id == launch.gameId }
+        // The save's name is the file's without its extension, which the name rules expect
+        val fallbackName = "${launch.saveName}.${system.extensions.first()}"
+        gameTitle = game?.title ?: GameNames.title(fallbackName)
+        val tint = game?.tint ?: GameNames.tint(fallbackName)
+        playedBefore = library.sessions.value.filter { it.gameId == launch.gameId }.sumOf { it.durationMs }
         // Disc games: the files the core opens by name, straight from the user's folder
         val virtualFiles =
             if (launch.path == null) {
@@ -158,6 +205,14 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 menu.refresh()
             }
         }
+        lifecycleScope.launch {
+            settings.playOptions.collect {
+                playOptions = it
+                requestedOrientation = it.screen.orientation
+                if (!it.rumble) rumbler.stop()
+                menu.refresh()
+            }
+        }
 
         val data =
             GLRetroViewData(this).apply {
@@ -172,7 +227,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 // The low-latency buffer is only ~4 frames, so any hitch longer than two frames
                 // runs it dry and crackles. The default (~8 frames) adds ~30 ms but plays cleanly.
                 preferLowLatencyAudio = false
-                rumbleEventsEnabled = false
+                rumbleEventsEnabled = true
             }
 
         // Not focusable: input goes through this activity, never straight to the view
@@ -191,7 +246,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         val overlay =
             ComposeView(this).apply {
                 setContent {
-                    com.yugentech.kasetto.ui.theme.KasettoTheme(darkTheme = true) {
+                    KasettoTheme(darkTheme = true, gameTint = tint) {
                         Box(Modifier.fillMaxSize()) {
                             val showTouch =
                                 when (touchMode) {
@@ -199,17 +254,22 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                                     TouchMode.OFF -> false
                                     TouchMode.AUTO -> !controllersConnected
                                 }
-                            if (showTouch && !menu.isOpen) {
+                            val frame = frame
+                            // With a controller and the phone on its side, just the game on black
+                            if (frame != null && (showTouch || frame.upright)) ConsoleFace(frame)
+                            if (frame != null && showTouch && !menu.isOpen) {
                                 TouchControls(
                                     emulator = emulator,
                                     system = system,
+                                    frame = frame,
                                     onMenu = { openMenu() },
                                     onFastForward = session::setFastForwardHeld,
                                     onRewind = session::setRewindHeld,
                                     theme = controlsTheme,
+                                    options = playOptions,
                                 )
                             }
-                            GameMenuOverlay(menu)
+                            GameMenuOverlay(menu, this@GameActivity)
                             NoticeHost(
                                 state = notices,
                                 fromTop = true,
@@ -223,7 +283,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 }
             }
 
-        val container =
+        container =
             FrameLayout(this).apply {
                 setBackgroundColor(Color.BLACK)
                 addView(
@@ -243,6 +303,15 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                 )
             }
         setContentView(container)
+        ViewCompat.setOnApplyWindowInsetsListener(container) { _, insets ->
+            cutoutTop = insets.getInsets(WindowInsetsCompat.Type.displayCutout()).top
+            placePicture()
+            insets
+        }
+        container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            // Turned or resized. Posted, as views can't be moved while they're being laid out
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) container.post(::placePicture)
+        }
 
         connectedControllers().forEach { slots.seat(it) }
         controllersConnected = connectedControllers().isNotEmpty()
@@ -278,8 +347,20 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
                     }
                 }
             }
-            if (session.onFirstFrame()) {
-                notices.show("Picked up where you left off")
+            // A save state asked for from the game's page is only for this launch, not a restore of it
+            val slot = launch.slot.takeIf { savedInstanceState == null }
+            if (session.onFirstFrame(slot)) {
+                notices.show(if (slot != null) "Started from slot $slot" else "Picked up where you left off")
+            }
+        }
+
+        lifecycleScope.launch {
+            retroView.getRumbleEvents().collect { event ->
+                if (!playOptions.rumble || menu.isOpen) return@collect
+                val device = slots.seated().getOrNull(event.port)
+                // The phone stands in for player 1's controller when playing by touch
+                val byTouch = event.port == 0 && device == null
+                rumbler.play(device, event.strengthWeak, event.strengthStrong, usePhone = byTouch)
             }
         }
 
@@ -295,6 +376,32 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     override fun onStart() {
         super.onStart()
         if (::menu.isInitialized && !menu.isOpen) startPlayClock()
+    }
+
+    override fun onPause() {
+        rumbler.stop()
+        super.onPause()
+    }
+
+    /** Puts the emulator's view where [PictureFrame] says the picture goes. */
+    private fun placePicture() {
+        if (container.width == 0 || container.height == 0) return
+        val next =
+            PictureFrame.of(
+                aspect = system.pictureAspect,
+                width = container.width.toFloat(),
+                height = container.height.toFloat(),
+                density = resources.displayMetrics.density,
+                cutoutTop = cutoutTop.toFloat(),
+            )
+        if (next == frame) return
+        frame = next
+        // A pixel over each edge, so no gap shows at the rounded corners' straight sides
+        retroView.layoutParams =
+            FrameLayout.LayoutParams(next.picture.width.roundToInt() + 2, next.picture.height.roundToInt() + 2, Gravity.TOP or Gravity.LEFT).apply {
+                leftMargin = next.picture.left.roundToInt() - 1
+                topMargin = next.picture.top.roundToInt() - 1
+            }
     }
 
     override fun onStop() {
@@ -355,9 +462,12 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
         if (menu.isOpen) {
             if (!isDown) return true
+            menu.byController = true
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> menu.move(-1)
                 KeyEvent.KEYCODE_DPAD_DOWN -> menu.move(1)
+                KeyEvent.KEYCODE_DPAD_LEFT -> menu.nudge(-1)
+                KeyEvent.KEYCODE_DPAD_RIGHT -> menu.nudge(1)
                 KeyEvent.KEYCODE_BUTTON_A,
                 KeyEvent.KEYCODE_BUTTON_START,
                 KeyEvent.KEYCODE_DPAD_CENTER,
@@ -419,9 +529,11 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         if (menu.capture != null) return true
         if (menu.isOpen) {
             val y = hatY.takeIf { it != 0 } ?: digital(stickY)
-            val last = menuStickY[device.id] ?: 0
-            if (y != last && y != 0) menu.move(y)
-            menuStickY[device.id] = y
+            val x = hatX.takeIf { it != 0 } ?: digital(stickX)
+            val (lastX, lastY) = menuStick[device.id] ?: (0 to 0)
+            if (x != 0 || y != 0) menu.byController = true
+            if (y != lastY && y != 0) menu.move(y) else if (x != lastX && x != 0) menu.nudge(x)
+            menuStick[device.id] = x to y
             return true
         }
 
@@ -528,13 +640,36 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
     private fun openMenu(notice: String? = null) {
         if (menu.isOpen) return
         heldKeys.clear()
-        menuStickY.clear()
+        menuStick.clear()
+        menu.byController = controllersConnected
         session.setRewindHeld(false)
         session.setFastForwardHeld(false)
         session.isRunning = false
         stopPlayClock()
+        rumbler.stop()
+        takePicture()
         emulator.pause()
         menu.open(notice)
+    }
+
+    /** Copies the picture on screen, for the save state the player might be about to make. */
+    private fun takePicture() {
+        picture = null
+        if (retroView.width == 0 || retroView.height == 0 || !retroView.holder.surface.isValid) return
+        val target = Bitmap.createBitmap(PICTURE_WIDTH, PICTURE_WIDTH * retroView.height / retroView.width, Bitmap.Config.ARGB_8888)
+        runCatching {
+            PixelCopy.request(
+                retroView,
+                target,
+                { result ->
+                    if (result == PixelCopy.SUCCESS) {
+                        picture = target
+                        session.keepScreen(target)
+                    }
+                },
+                Handler(Looper.getMainLooper()),
+            )
+        }
     }
 
     override fun resume() {
@@ -606,7 +741,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
     override fun saveState(slot: Int) {
         lifecycleScope.launch {
-            val saved = session.saveState(slot)
+            val saved = session.saveState(slot, picture)
             menu.showNotice(if (saved) "Saved to slot $slot" else "Couldn't save")
         }
     }
@@ -619,10 +754,29 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
 
     override fun slotSavedAt(slot: Int): Long? = session.slotSavedAt(slot)
 
-    override val speedLabel: String
-        get() = "${session.speed}x"
+    override fun slotPicture(slot: Int): File? = session.slotPicture(slot)
 
-    override fun cycleSpeed() = session.cycleSpeed()
+    override fun updatePlayOptions(change: (PlayOptions) -> PlayOptions) {
+        // Shown straight away; the saved value comes back the same
+        playOptions = change(playOptions)
+        menu.refresh()
+        lifecycleScope.launch { settings.updatePlayOptions(change) }
+    }
+
+    override val cheats: List<Cheat>
+        get() = session.cheats
+
+    override fun toggleCheat(index: Int) = session.toggleCheat(index)
+
+    override val volume: Int
+        get() = session.volume
+
+    override fun changeVolume(percent: Int) = session.changeVolume(percent)
+
+    override val speed: Int
+        get() = session.speed
+
+    override fun changeSpeed(to: Int) = session.changeSpeed(to)
 
     override val filterLabel: String
         get() = session.filter.label
@@ -696,6 +850,7 @@ class GameActivity : ComponentActivity(), GameMenuActions, InputManager.InputDev
         private const val TAG = "KasettoGame"
         private const val EXTRA_ROM_PATH = "rom_path"
         private const val KEY_TOUCH_MODE = "touch_mode"
+        private const val PICTURE_WIDTH = 640
         private const val STICK_THRESHOLD = 0.5f
         private const val CAPTURE_TIMEOUT_MS = 8_000L
         // Ports that get the console's own pad type (two, as on the consoles themselves)

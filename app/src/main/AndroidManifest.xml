@@ -4,6 +4,9 @@
     <!-- Box art from the libretro thumbnail server -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Rumble, on the phone when the controller has none -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Game controllers are welcome but touch still works for the menus -->
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
@@ -32,6 +35,21 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- "Open with" from a file manager. Most game files have no type of their own -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/x-nes-rom" />
+                <data android:mimeType="application/x-snes-rom" />
+                <data android:mimeType="application/x-gameboy-rom" />
+                <data android:mimeType="application/x-gameboy-color-rom" />
+                <data android:mimeType="application/x-gba-rom" />
+                <data android:mimeType="application/x-genesis-rom" />
+                <data android:mimeType="application/x-sms-rom" />
+                <data android:mimeType="application/x-gamegear-rom" />
             </intent-filter>
         </activity>
 
